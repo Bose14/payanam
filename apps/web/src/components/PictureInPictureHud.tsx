@@ -12,7 +12,11 @@ interface WebkitHTMLVideoElement extends HTMLVideoElement {
 
 interface WindowWithDocPiP extends Window {
   documentPictureInPicture?: {
-    requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+    requestWindow: (options?: {
+      width?: number;
+      height?: number;
+      preferInitialWindowPlacement?: boolean;
+    }) => Promise<Window>;
   };
 }
 
@@ -693,7 +697,11 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
     const docPip = typeof window !== 'undefined' ? (window as WindowWithDocPiP).documentPictureInPicture : undefined;
     if (!forceInApp && docPip && typeof docPip.requestWindow === 'function') {
       try {
-        const pipWin = await docPip.requestWindow({ width: HUD_WIDTH, height: HUD_HEIGHT + 36 });
+        const pipWin = await docPip.requestWindow({
+          width: HUD_WIDTH,
+          height: HUD_HEIGHT + 36,
+          preferInitialWindowPlacement: true,
+        });
         docPipWindowRef.current = pipWin;
 
         pipWin.document.title = 'Payanam Live HUD';
