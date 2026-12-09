@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import type { AchievementItem, AchievementsResponse, AchievementTier } from '../services/api';
+import type {
+  AchievementCategory,
+  AchievementItem,
+  AchievementsResponse,
+  AchievementTier,
+} from '../services/api';
 
 export interface AchievementsShowcaseProps {
   data: AchievementsResponse | null;
@@ -9,6 +14,17 @@ export interface AchievementsShowcaseProps {
   togglingId?: string | null;
   onRetry?: () => void;
 }
+
+const CATEGORIES: { key: 'all' | AchievementCategory; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'rides', label: '🏍️ Rides' },
+  { key: 'distance', label: '🛣️ Distance' },
+  { key: 'captain', label: '👑 Captain' },
+  { key: 'convoy', label: '🤝 Convoy' },
+  { key: 'comms', label: '📻 Comms' },
+  { key: 'safety', label: '🛡️ Safety' },
+  { key: 'mastery', label: '🌟 Mastery' },
+];
 
 const TIER_STYLES: Record<
   AchievementTier,
@@ -66,6 +82,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
   onRetry,
 }) => {
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
+  const [category, setCategory] = useState<'all' | AchievementCategory>('all');
 
   if (loading && !data) {
     return (
@@ -107,84 +124,27 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
   const featuredBadges = unlockedList.filter((a) => a.featured);
   const stripBadges = (featuredBadges.length > 0 ? featuredBadges : unlockedList).slice(0, 3);
 
-  // Steam-style always-visible Medal Shelf (used on MeTab)
-  if (variant === 'shelf') {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={styles.levelCircle}>
-            <div style={{ fontSize: 8.5, fontWeight: 800, color: 'var(--pz-muted)', letterSpacing: 0.6 }}>
-              LVL
-            </div>
-            <div style={{ fontSize: 19, fontWeight: 900, color: 'var(--pz-accent)', lineHeight: 1.05 }}>
-              {summary.level}
-            </div>
-          </div>
-
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ fontSize: 14, fontWeight: 900, color: 'var(--pz-ink)' }}>
-                {summary.unlockedCount} / {summary.totalCount} Badges Unlocked
-              </span>
-              <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--pz-accent)' }}>
-                {summary.totalXp} XP · {summary.completionPercent}%
-              </span>
-            </div>
-            <div style={styles.progressTrack}>
-              <div style={{ ...styles.progressFill, width: `${summary.completionPercent}%` }} />
-            </div>
-          </div>
-        </div>
-
-        {/* Medal Shelf Grid */}
-        <div style={styles.shelfGrid}>
-          {achievements.map((ach) => {
-            const tier = TIER_STYLES[ach.tier];
-            return (
-              <div
-                key={ach.id}
-                title={`${ach.title} (${tier.label}) — ${ach.description}`}
-                style={{
-                  ...styles.shelfItem,
-                  borderColor: ach.unlocked ? tier.border : 'var(--pz-line)',
-                  backgroundColor: ach.unlocked ? tier.bg : 'var(--pz-bg)',
-                  boxShadow: ach.unlocked ? tier.glow : 'none',
-                  opacity: ach.unlocked ? 1 : 0.6,
-                }}
-              >
-                <span style={{ fontSize: 20, filter: ach.unlocked ? 'none' : 'grayscale(100%)' }}>
-                  {ach.icon}
-                </span>
-                <span
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 800,
-                    color: ach.unlocked ? 'var(--pz-ink)' : 'var(--pz-muted)',
-                    textAlign: 'center',
-                    lineHeight: 1.2,
-                  }}
-                >
-                  {ach.title}
-                </span>
-                <span style={{ fontSize: 9, fontWeight: 700, color: ach.unlocked ? tier.color : 'var(--pz-muted)' }}>
-                  {ach.unlocked ? '✓ Earned' : `${ach.progress}/${ach.target}`}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
+  // Top 3 closest locked achievements ("Almost Unlocked!" addictive hook)
+  const almostUnlocked = achievements
+    .filter((a) => !a.unlocked)
+    .map((a) => ({
+      item: a,
+      pct: a.target > 0 ? a.progress / a.target : 0,
+    }))
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, 3)
+    .map((x) => x.item);
 
   // Compact Steam-style Profile Header Badge Strip
   if (variant === 'strip') {
     return (
       <div style={styles.stripWrap}>
         <div style={styles.levelPill}>
-          <span style={styles.levelNum}>LVL {summary.level}</span>
+          <span style={styles.levelNum}>
+            LVL {summary.level} · {summary.rankTitle}
+          </span>
           <span style={styles.levelSub}>
-            {summary.unlockedCount}/{summary.totalCount} Badges
+            {summary.unlockedCount}/{summary.totalCount}
           </span>
         </div>
 
@@ -213,23 +173,95 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
           </div>
         ) : (
           <span style={{ fontSize: 12, color: 'var(--pz-muted)' }}>
-            Complete a ride to unlock your first badge
+            Complete a ride or SOS card to unlock your first badge
           </span>
         )}
       </div>
     );
   }
 
-  // Full Steam-style Trophy Case
+  // Always-visible Medal Shelf (used on MeTab)
+  if (variant === 'shelf') {
+    const shelfPreview = [...unlockedList.slice(0, 4), ...almostUnlocked].slice(0, 8);
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={styles.levelCircle}>
+            <div style={{ fontSize: 8.5, fontWeight: 800, color: 'var(--pz-muted)', letterSpacing: 0.6 }}>
+              LVL
+            </div>
+            <div style={{ fontSize: 19, fontWeight: 900, color: 'var(--pz-accent)', lineHeight: 1.05 }}>
+              {summary.level}
+            </div>
+          </div>
+
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 14, fontWeight: 900, color: 'var(--pz-ink)' }}>
+                {summary.rankTitle} · {summary.unlockedCount}/{summary.totalCount} Badges
+              </span>
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--pz-accent)' }}>
+                {summary.totalXp} XP ({summary.completionPercent}%)
+              </span>
+            </div>
+            <div style={styles.progressTrack}>
+              <div style={{ ...styles.progressFill, width: `${summary.completionPercent}%` }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Highlighted Medal Shelf (Earned + Next Up) */}
+        <div style={styles.shelfGrid}>
+          {shelfPreview.map((ach) => {
+            const tier = TIER_STYLES[ach.tier];
+            return (
+              <div
+                key={ach.id}
+                title={`${ach.title} (${tier.label}) — ${ach.description}`}
+                style={{
+                  ...styles.shelfItem,
+                  borderColor: ach.unlocked ? tier.border : 'var(--pz-line)',
+                  backgroundColor: ach.unlocked ? tier.bg : 'var(--pz-bg)',
+                  boxShadow: ach.unlocked ? tier.glow : 'none',
+                  opacity: ach.unlocked ? 1 : 0.72,
+                }}
+              >
+                <span style={{ fontSize: 20, filter: ach.unlocked ? 'none' : 'grayscale(100%)' }}>
+                  {ach.icon}
+                </span>
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 800,
+                    color: ach.unlocked ? 'var(--pz-ink)' : 'var(--pz-muted)',
+                    textAlign: 'center',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {ach.title}
+                </span>
+                <span style={{ fontSize: 9, fontWeight: 700, color: ach.unlocked ? tier.color : 'var(--pz-muted)' }}>
+                  {ach.unlocked ? '✓ Earned' : `${ach.progress}/${ach.target}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // Full Steam-style 70-Achievement Trophy Case
   const filtered = achievements.filter((a) => {
-    if (filter === 'unlocked') return a.unlocked;
-    if (filter === 'locked') return !a.unlocked;
+    if (filter === 'unlocked' && !a.unlocked) return false;
+    if (filter === 'locked' && a.unlocked) return false;
+    if (category !== 'all' && a.category !== category) return false;
     return true;
   });
 
   return (
     <div style={styles.fullWrap}>
-      {/* Steam-style XP & Completion Banner */}
+      {/* Steam-style XP, Rank & Completion Banner */}
       <div style={styles.summaryCard}>
         <div style={styles.summaryTop}>
           <div style={styles.levelCircle}>
@@ -242,12 +274,12 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
           </div>
 
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--pz-ink)' }}>
-                {summary.unlockedCount} of {summary.totalCount} Achievements
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 15, fontWeight: 900, color: 'var(--pz-ink)' }}>
+                {summary.rankTitle} · {summary.unlockedCount} of {summary.totalCount}
               </span>
               <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--pz-accent)' }}>
-                {summary.totalXp} XP ({summary.completionPercent}%)
+                {summary.totalXp.toLocaleString()} / {summary.maxXp.toLocaleString()} XP ({summary.completionPercent}%)
               </span>
             </div>
 
@@ -267,8 +299,39 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div style={styles.filterRow} role="tablist" aria-label="Filter achievements">
+      {/* Addictive "Almost Unlocked" Spotlight */}
+      {almostUnlocked.length > 0 && (
+        <div style={styles.nextUpBox}>
+          <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: 0.7, textTransform: 'uppercase', color: 'var(--pz-accent)', marginBottom: 8 }}>
+            🔥 Closest to Unlocking Next
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
+            {almostUnlocked.map((ach) => {
+              const pct = ach.target > 0 ? Math.min(99, Math.round((ach.progress / ach.target) * 100)) : 0;
+              return (
+                <div key={ach.id} style={styles.nextUpItem}>
+                  <span style={{ fontSize: 18 }}>{ach.icon}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 800, color: 'var(--pz-ink)' }}>
+                      <span>{ach.title}</span>
+                      <span style={{ color: 'var(--pz-accent)' }}>{pct}%</span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--pz-muted)', marginTop: 2 }}>
+                      {ach.progress} / {ach.target} {ach.unit} · +{ach.xp} XP
+                    </div>
+                    <div style={{ ...styles.miniProgressTrack, marginTop: 4 }}>
+                      <div style={{ ...styles.miniProgressFill, width: `${pct}%`, backgroundColor: 'var(--pz-accent)' }} />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Status Filter Tabs */}
+      <div style={styles.filterRow} role="tablist" aria-label="Filter achievements by status">
         {([
           { key: 'all', label: `All (${achievements.length})` },
           { key: 'unlocked', label: `Unlocked (${unlockedList.length})` },
@@ -295,6 +358,30 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
         })}
       </div>
 
+      {/* Category Filter Pills */}
+      <div style={styles.categoryRow} role="tablist" aria-label="Filter achievements by category">
+        {CATEGORIES.map((cat) => {
+          const active = category === cat.key;
+          return (
+            <button
+              key={cat.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setCategory(cat.key)}
+              style={{
+                ...styles.categoryBtn,
+                backgroundColor: active ? 'var(--pz-warn-bg)' : 'transparent',
+                color: active ? 'var(--pz-accent)' : 'var(--pz-muted)',
+                borderColor: active ? 'var(--pz-accent)' : 'var(--pz-line)',
+              }}
+            >
+              {cat.label}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Achievement Cards Grid */}
       <div style={styles.grid}>
         {filtered.map((ach: AchievementItem) => {
@@ -312,7 +399,6 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
               }}
             >
               <div style={styles.cardHeader}>
-                {/* Medal Icon */}
                 <div
                   style={{
                     ...styles.medalBox,
@@ -324,7 +410,6 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
                   <span style={{ fontSize: 22 }}>{ach.icon}</span>
                 </div>
 
-                {/* Title & Tier */}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 14, fontWeight: 800, color: 'var(--pz-ink)' }}>
@@ -352,7 +437,6 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
                 </div>
               </div>
 
-              {/* Progress / Unlock Footer */}
               <div style={styles.cardFooter}>
                 <div style={{ flex: 1 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
@@ -497,6 +581,21 @@ const styles: Record<string, React.CSSProperties> = {
     backgroundColor: 'var(--pz-accent)',
     transition: 'width 0.3s ease',
   },
+  nextUpBox: {
+    backgroundColor: 'var(--pz-surface)',
+    border: '1px solid rgba(240, 194, 58, 0.35)',
+    borderRadius: 14,
+    padding: 12,
+  },
+  nextUpItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    padding: '8px 10px',
+    borderRadius: 10,
+    backgroundColor: 'var(--pz-bg)',
+    border: '1px solid var(--pz-line)',
+  },
   filterRow: {
     display: 'flex',
     gap: 8,
@@ -508,6 +607,20 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid',
     fontSize: 12,
     fontWeight: 800,
+    cursor: 'pointer',
+    touchAction: 'manipulation',
+  },
+  categoryRow: {
+    display: 'flex',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  categoryBtn: {
+    padding: '4px 10px',
+    borderRadius: 8,
+    border: '1px solid',
+    fontSize: 11,
+    fontWeight: 700,
     cursor: 'pointer',
     touchAction: 'manipulation',
   },

@@ -382,6 +382,14 @@ export interface RiderProfile {
 }
 
 export type AchievementTier = 'bronze' | 'silver' | 'gold' | 'platinum';
+export type AchievementCategory =
+  | 'rides'
+  | 'distance'
+  | 'captain'
+  | 'convoy'
+  | 'comms'
+  | 'safety'
+  | 'mastery';
 
 export interface AchievementItem {
   id: string;
@@ -389,6 +397,7 @@ export interface AchievementItem {
   description: string;
   icon: string;
   tier: AchievementTier;
+  category: AchievementCategory;
   xp: number;
   target: number;
   unit: string;
@@ -407,6 +416,7 @@ export interface AchievementsResponse {
     maxXp: number;
     completionPercent: number;
     level: number;
+    rankTitle: string;
     featuredIds: string[];
   };
   stats: {
@@ -415,6 +425,7 @@ export interface AchievementsResponse {
     ridesLed: number;
     ridesCompleted: number;
     maxConvoySize: number;
+    maxTripDays: number;
     totalDistanceKm: number;
     messagesSent: number;
     sosCardComplete: boolean;
