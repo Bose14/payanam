@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme, ThemeMode } from '../../context/ThemeContext';
-import { authService } from '../../services/api';
+import { authService, profileService, AchievementsResponse } from '../../services/api';
 import PipSettingsCard from '../../components/PipSettingsCard';
+import AchievementsShowcase from '../../components/AchievementsShowcase';
 
 const MODES: Array<[ThemeMode, string]> = [['auto', 'Auto'], ['day', 'Light'], ['night', 'Dark']];
 
@@ -14,6 +15,36 @@ export default function MeTab() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [achievements, setAchievements] = useState<AchievementsResponse | null>(null);
+  const [achLoading, setAchLoading] = useState(true);
+  const [showAllBadges, setShowAllBadges] = useState(false);
+  const [togglingBadgeId, setTogglingBadgeId] = useState<string | null>(null);
+
+  const loadAchievements = useCallback(() => {
+    setAchLoading(true);
+    profileService
+      .getAchievements()
+      .then((res) => setAchievements(res))
+      .catch(() => { /* ignore */ })
+      .finally(() => setAchLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadAchievements();
+  }, [loadAchievements]);
+
+  const handleToggleFeatured = async (achievementId: string) => {
+    setTogglingBadgeId(achievementId);
+    try {
+      await profileService.toggleFeaturedBadge(achievementId);
+      const updated = await profileService.getAchievements();
+      setAchievements(updated);
+    } catch {
+      /* ignore */
+    } finally {
+      setTogglingBadgeId(null);
+    }
+  };
 
   const initial = (user?.fullName || 'R').charAt(0).toUpperCase();
   const contact = user?.phone || user?.email || '';
@@ -67,6 +98,65 @@ export default function MeTab() {
             {user?.bike && <div className="pz-note">{user.bike}</div>}
           </div>
         </div>
+        <AchievementsShowcase data={achievements} loading={achLoading} variant="strip" />
+      </div>
+
+      <div className="pz-label">Achievements & Badges</div>
+      <div
+        className="pz-card"
+        style={{
+          border: '1.5px solid rgba(240, 194, 58, 0.45)',
+          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
+        }}
+      >
+        {!showAllBadges ? (
+          <>
+            <AchievementsShowcase
+              data={achievements}
+              loading={achLoading}
+              variant="shelf"
+              onRetry={loadAchievements}
+            />
+            <button
+              type="button"
+              onClick={() => setShowAllBadges(true)}
+              style={{
+                marginTop: 12,
+                width: '100%',
+                padding: '10px 14px',
+                borderRadius: 12,
+                border: 'none',
+                backgroundColor: 'var(--pz-accent)',
+                color: 'var(--pz-on-accent)',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                touchAction: 'manipulation',
+              }}
+            >
+              🏅 View Progress, Details & Pin Badges
+            </button>
+          </>
+        ) : (
+          <>
+            <AchievementsShowcase
+              data={achievements}
+              loading={achLoading}
+              variant="full"
+              onToggleFeatured={handleToggleFeatured}
+              togglingId={togglingBadgeId}
+              onRetry={loadAchievements}
+            />
+            <button
+              type="button"
+              className="pz-btn small"
+              style={{ marginTop: 12, width: '100%' }}
+              onClick={() => setShowAllBadges(false)}
+            >
+              ▲ Show compact medal shelf
+            </button>
+          </>
+        )}
       </div>
 
       <div className="pz-label">Rider profile</div>

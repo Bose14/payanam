@@ -6,6 +6,7 @@ import 'leaflet/dist/leaflet.css';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { rideService, tripService, chatService } from '../services/api';
+import { triggerAchievementCheck } from '../utils/achievementSound';
 import { useAuth } from '../context/AuthContext';
 import NavigationAppModal from '../components/NavigationAppModal';
 import CaptainAnnouncementModal from '../components/CaptainAnnouncementModal';
@@ -370,6 +371,7 @@ export default function RidePage() {
   const [osrmRoute, setOsrmRoute] = useState<[number, number][]>([]);
   const [navSteps, setNavSteps] = useState<NavStep[]>([]);
   const [endingRide, setEndingRide] = useState(false);
+  const [showEndRideConfirm, setShowEndRideConfirm] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [isScreenLocked, setIsScreenLocked] = useState(false);
 
@@ -1524,14 +1526,23 @@ export default function RidePage() {
     setTimeout(() => setToast(''), 3500);
   }, [sessionId, session, user?.id, userName]);
 
-  const handleEndRide = useCallback(async () => {
-    if (!sessionId || !window.confirm('End the ride for everyone?')) return;
+  const handleEndRide = useCallback(() => {
+    if (!sessionId) return;
+    setShowEndRideConfirm(true);
+  }, [sessionId]);
+
+  const confirmEndRide = useCallback(async () => {
+    if (!sessionId) return;
     setEndingRide(true);
     try {
       await rideService.endRide(sessionId);
       clearResumeRide();
+      triggerAchievementCheck();
+      setShowEndRideConfirm(false);
       navigate(`/trips/${session?.trip_id}`, { replace: true });
-    } finally { setEndingRide(false); }
+    } finally {
+      setEndingRide(false);
+    }
   }, [sessionId, session, navigate]);
 
   // Feature 1A Step 4: Member proposes an edit to itinerary
@@ -3989,6 +4000,120 @@ export default function RidePage() {
           onOpenPublishFlow={() => setShowPublishModal(true)}
           onNavigateToDiscover={() => setTab('discover')}
         />
+      )}
+
+      {/* In-App End Ride Confirmation Dialog Box */}
+      {showEndRideConfirm && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="end-ride-dialog-title"
+          aria-describedby="end-ride-dialog-desc"
+          onClick={() => { if (!endingRide) setShowEndRideConfirm(false); }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99995,
+            backgroundColor: 'rgba(5, 8, 16, 0.72)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              backgroundColor: 'var(--pz-surface, #161920)',
+              border: '1.5px solid var(--pz-line, rgba(255,255,255,0.14))',
+              borderRadius: 18,
+              padding: 20,
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 20,
+                  flexShrink: 0,
+                }}
+              >
+                🏁
+              </div>
+              <div>
+                <h3
+                  id="end-ride-dialog-title"
+                  style={{ margin: 0, fontSize: 16, fontWeight: 900, color: 'var(--pz-ink, #FFFFFF)' }}
+                >
+                  End the ride for everyone?
+                </h3>
+                <p
+                  id="end-ride-dialog-desc"
+                  style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--pz-muted, #9CA3AF)', lineHeight: 1.4 }}
+                >
+                  This will stop live GPS tracking and close the convoy session for all riders.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+              <button
+                type="button"
+                disabled={endingRide}
+                onClick={() => setShowEndRideConfirm(false)}
+                style={{
+                  flex: 1,
+                  padding: '11px 14px',
+                  borderRadius: 12,
+                  border: '1px solid var(--pz-line, rgba(255,255,255,0.16))',
+                  backgroundColor: 'var(--pz-bg, #0D1016)',
+                  color: 'var(--pz-ink, #FFFFFF)',
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  touchAction: 'manipulation',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={endingRide}
+                onClick={confirmEndRide}
+                style={{
+                  flex: 1,
+                  padding: '11px 14px',
+                  borderRadius: 12,
+                  border: 'none',
+                  backgroundColor: '#EF4444',
+                  color: '#FFFFFF',
+                  fontSize: 13.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  opacity: endingRide ? 0.7 : 1,
+                  touchAction: 'manipulation',
+                }}
+              >
+                {endingRide ? 'Ending...' : 'End Ride'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Screen Touch Lock Overlay (Pouch / Pocket / Bike Mount Ghost-Touch Blocker) */}

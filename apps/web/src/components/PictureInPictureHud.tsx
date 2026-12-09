@@ -12,13 +12,18 @@ interface WebkitHTMLVideoElement extends HTMLVideoElement {
 
 interface WindowWithDocPiP extends Window {
   documentPictureInPicture?: {
-    requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
+    requestWindow: (options?: {
+      width?: number;
+      height?: number;
+      preferInitialWindowPlacement?: boolean;
+    }) => Promise<Window>;
   };
 }
 
-const HUD_WIDTH = 196;
-const HUD_HEIGHT = 310;
-const HUD_SCALE = 3; // 3x HiDPI (588 x 930) slim vertical cockpit for minimal map obstruction
+const HUD_WIDTH = 204;
+const HUD_HEIGHT = 324;
+const MINI_HEIGHT = 86;
+const HUD_SCALE = 3; // 3x HiDPI (612 x 972) motorsport vertical cockpit
 
 export interface PipRiderData {
   userId: string;
@@ -132,6 +137,8 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
   const [hudDockPosition, setHudDockPosition] = useState<'top' | 'bottom'>(
     () => getPipPreferences().dockPosition
   );
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [sentBadge, setSentBadge] = useState<string | null>(null);
   const [nativePipAvailable, setNativePipAvailable] = useState(false);
   const isSupported = true; // Always supported via Native OS PiP or Floating In-App HUD!
 
@@ -139,9 +146,16 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const docPipWindowRef = useRef<Window | null>(null);
   const docPipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const docPipCompactRef = useRef<boolean>(false);
+  const isCompactRef = useRef<boolean>(isCompact);
+  const dragStartRef = useRef<{ pointerX: number; pointerY: number; origX: number; origY: number } | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const autoOpenedRef = useRef(false);
+
+  useEffect(() => {
+    isCompactRef.current = isCompact;
+  }, [isCompact]);
 
   // Live state refs for 60 FPS loop
   const stateRef = useRef({
@@ -201,8 +215,8 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
     }
   }, []);
 
-  // 60 FPS Canvas Drawing Engine — Vertical Cockpit HUD (240 x 380 logical @ 3x HiDPI)
-  const drawFrame = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number, time: number) => {
+  // Shared telemetry helper: compute riders ahead/behind, avg speed, and priority alert
+  const computeTelemetry = useCallback((time: number) => {
     const {
       pinnedStop: stop,
       distToPinnedStop: stopDist,
@@ -217,94 +231,10 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       activeAnnouncement: announcement,
     } = stateRef.current;
 
-    const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-
-    // Background: Deep Obsidian
-    ctx.fillStyle = '#090B0E';
-    ctx.fillRect(0, 0, width, height);
-
-    // Outer Border: Flashing red on SOS/Off-route, otherwise subtle gold
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = sos ? '#EF4444' : offRoute ? '#F59E0B' : 'rgba(240, 194, 58, 0.45)';
-    ctx.strokeRect(1, 1, width - 2, height - 2);
-
     const pulse = (Math.sin(time / 180) + 1) / 2;
+    const roundedSpeed = Math.round(speed || 0);
     const liveRiders = riderList.filter((r) => r.isLive !== false).length;
 
-    // =========================================================================
-    // 1. TOP STATUS BAR: Live Indicator & Clock (y: 0 - 24px)
-    // =========================================================================
-    ctx.fillStyle = '#10B981';
-    ctx.beginPath();
-    ctx.arc(12, 13, 2.8 + pulse * 1.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.textAlign = 'left';
-    ctx.font = `800 9.5px ${FONT}`;
-    ctx.fillStyle = '#10B981';
-    ctx.fillText(`${liveRiders}/${Math.max(total, 1)} LIVE`, 20, 16.5);
-
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    ctx.textAlign = 'right';
-    ctx.font = `600 9.5px ${FONT}`;
-    ctx.fillStyle = '#9CA3AF';
-    ctx.fillText(timeStr, width - 8, 16.5);
-
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#181E27';
-    ctx.beginPath();
-    ctx.moveTo(8, 24);
-    ctx.lineTo(width - 8, 24);
-    ctx.stroke();
-
-    // =========================================================================
-    // 2. HERO SPEEDOMETER + FUEL RANGE + GROUP AVG (y: 25 - 70px)
-    // =========================================================================
-    const roundedSpeed = Math.round(speed || 0);
-    ctx.textAlign = 'left';
-    ctx.font = `900 28px ${FONT}`;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(`${roundedSpeed}`, 10, 55);
-
-    ctx.font = `800 8.5px ${FONT}`;
-    ctx.fillStyle = '#F0C23A';
-    ctx.fillText('KM/H', 11, 66);
-
-    // Fuel Range Pill (Top-Right of Hero row)
-    const fuelColor = fuelKm == null ? '#9CA3AF' : fuelKm <= 15 ? '#EF4444' : fuelKm <= 35 ? '#F59E0B' : '#10B981';
-    const fuelBg = fuelKm == null ? '#12161E' : fuelKm <= 15 ? 'rgba(239, 68, 68, 0.18)' : fuelKm <= 35 ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.15)';
-    ctx.fillStyle = fuelBg;
-    ctx.strokeStyle = fuelColor;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    drawRoundRect(ctx, 90, 29, 98, 20, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.font = `800 9.5px ${FONT}`;
-    ctx.fillStyle = fuelColor;
-    ctx.fillText(fuelKm != null ? `⛽ ${Math.round(fuelKm)} km` : '⛽ Fuel unset', 139, 42.5);
-
-    // Group Average Speed (Below Fuel Pill)
-    const activeSpeeds = riderList.map((r) => r.speedKmh ?? 0).filter((s) => s > 2);
-    const avgSpeed = activeSpeeds.length > 0
-      ? Math.round(activeSpeeds.reduce((a, b) => a + b, 0) / activeSpeeds.length)
-      : roundedSpeed;
-    const speedDelta = roundedSpeed - avgSpeed;
-    const deltaLabel = activeSpeeds.length > 1 && Math.abs(speedDelta) >= 5
-      ? ` (${speedDelta > 0 ? '+' : ''}${speedDelta})`
-      : '';
-
-    ctx.textAlign = 'right';
-    ctx.font = `700 9px ${FONT}`;
-    ctx.fillStyle = '#9CA3AF';
-    ctx.fillText(`AVG ${avgSpeed} km/h${deltaLabel}`, width - 10, 64);
-
-    // =========================================================================
-    // 3. PRIORITY ALERT / CONVOY PACING BANNER (y: 72 - 96px)
-    // =========================================================================
     const ridersAhead = riderList
       .filter((r) => !r.isMe && (r.relativePosition === 'ahead' || ((r.relativeDistanceMeters ?? 0) > 0 && r.relativePosition !== 'behind')))
       .sort((a, b) => (a.relativeDistanceMeters ?? 0) - (b.relativeDistanceMeters ?? 0));
@@ -313,18 +243,27 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       .filter((r) => !r.isMe && (r.relativePosition === 'behind' || ((r.relativeDistanceMeters ?? 0) < 0)))
       .sort((a, b) => (a.relativeDistanceMeters ?? 0) - (b.relativeDistanceMeters ?? 0));
 
+    const activeSpeeds = riderList.map((r) => r.speedKmh ?? 0).filter((s) => s > 2);
+    const avgSpeed = activeSpeeds.length > 0
+      ? Math.round(activeSpeeds.reduce((a, b) => a + b, 0) / activeSpeeds.length)
+      : roundedSpeed;
+    const speedDelta = roundedSpeed - avgSpeed;
+    const deltaLabel = activeSpeeds.length > 1 && Math.abs(speedDelta) >= 5
+      ? ` ${speedDelta > 0 ? '+' : ''}${speedDelta}`
+      : '';
+
     const quickRider = riderList.find((r) => !r.isMe && r.quickStatus && r.quickStatus.trim().length > 0);
     const maxBehindDist = ridersBehind.reduce((m, r) => Math.max(m, r.relativeDistanceMeters ?? 0), 0);
     const maxAheadDist = ridersAhead.reduce((m, r) => Math.max(m, r.relativeDistanceMeters ?? 0), 0);
 
     let bannerBg = 'rgba(16, 185, 129, 0.12)';
-    let bannerBorder = 'rgba(16, 185, 129, 0.4)';
+    let bannerBorder = 'rgba(16, 185, 129, 0.42)';
     let bannerColor = '#10B981';
-    let bannerText = '✓ Convoy tight · In sync';
+    let bannerText = '✓ Pack Tight · In Sync';
 
     if (sos) {
       const sosPulse = (Math.sin(time / 120) + 1) / 2;
-      bannerBg = `rgba(239, 68, 68, ${0.22 + sosPulse * 0.28})`;
+      bannerBg = `rgba(239, 68, 68, ${0.24 + sosPulse * 0.28})`;
       bannerBorder = '#EF4444';
       bannerColor = '#FFFFFF';
       bannerText = '🚨 SOS: RIDER NEEDS HELP!';
@@ -337,18 +276,18 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       bannerBg = 'rgba(240, 194, 58, 0.18)';
       bannerBorder = '#F0C23A';
       bannerColor = '#F0C23A';
-      bannerText = `📢 ${announcement.message.slice(0, 22)}`;
+      bannerText = `📢 ${announcement.message.slice(0, 23)}`;
     } else if (quickRider && quickRider.quickStatus) {
       bannerBg = 'rgba(245, 158, 11, 0.18)';
       bannerBorder = '#F59E0B';
       bannerColor = '#FCD34D';
       const firstName = quickRider.userName.split(' ')[0].slice(0, 7);
-      bannerText = `💬 ${firstName}: ${quickRider.quickStatus.slice(0, 14)}`;
+      bannerText = `💬 ${firstName}: ${quickRider.quickStatus.slice(0, 15)}`;
     } else if (maxBehindDist > 1200) {
       bannerBg = 'rgba(245, 158, 11, 0.16)';
       bannerBorder = '#F59E0B';
       bannerColor = '#FBBF24';
-      bannerText = `⚠️ Tail +${formatDist(maxBehindDist)} · Ease`;
+      bannerText = `⚠️ Tail +${formatDist(maxBehindDist)} · Ease pace`;
     } else if (maxAheadDist > 1200) {
       bannerBg = 'rgba(59, 130, 246, 0.16)';
       bannerBorder = '#3B82F6';
@@ -356,63 +295,267 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       bannerText = `⚡ Lead +${formatDist(maxAheadDist)} ahead`;
     }
 
-    ctx.fillStyle = bannerBg;
-    ctx.strokeStyle = bannerBorder;
+    return {
+      stop, stopDist, arrived, total, riderList, roundedSpeed, fuelKm,
+      offRoute, sos, pulse, liveRiders, ridersAhead, ridersBehind,
+      avgSpeed, deltaLabel, bannerBg, bannerBorder, bannerColor, bannerText,
+    };
+  }, []);
+
+  // Shared 220° Motorsport Speed Arc Gauge
+  const drawSpeedArc = (
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    radius: number,
+    speedVal: number,
+    font: string
+  ) => {
+    const startAngle = Math.PI * 0.78;
+    const sweepTotal = Math.PI * 1.44;
+    const ratio = Math.min(1, Math.max(0, speedVal / 140));
+    const arcColor = speedVal >= 100 ? '#EF4444' : speedVal >= 60 ? '#F0C23A' : '#10B981';
+
+    // Track
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1A2230';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, startAngle, startAngle + sweepTotal);
+    ctx.stroke();
+
+    // Active glowing progress
+    if (ratio > 0.01) {
+      ctx.strokeStyle = arcColor;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, startAngle, startAngle + sweepTotal * ratio);
+      ctx.stroke();
+    }
+
+    // Center digital readout
+    ctx.textAlign = 'center';
+    ctx.font = `900 ${Math.round(radius * 0.92)}px ${font}`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(`${speedVal}`, cx, cy + radius * 0.28);
+
+    ctx.font = `800 7.5px ${font}`;
+    ctx.fillStyle = '#F0C23A';
+    ctx.fillText('KM/H', cx, cy + radius * 0.72);
+  };
+
+  // Dedicated Mini Mode Canvas (204 x 86) — never chopped!
+  const drawMiniFrame = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number, time: number) => {
+    const t = computeTelemetry(time);
+    const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    bgGrad.addColorStop(0, '#080A0F');
+    bgGrad.addColorStop(1, '#0F1521');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = t.sos ? '#EF4444' : t.offRoute ? '#F59E0B' : 'rgba(240, 194, 58, 0.5)';
+    ctx.strokeRect(1, 1, width - 2, height - 2);
+
+    // Left: Speedometer Arc
+    drawSpeedArc(ctx, 32, 31, 20, t.roundedSpeed, FONT);
+
+    // Top-Right: Live badge + Fuel
+    ctx.fillStyle = '#10B981';
+    ctx.beginPath();
+    ctx.arc(66, 15, 2.5 + t.pulse * 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.font = `800 9px ${FONT}`;
+    ctx.fillStyle = '#10B981';
+    ctx.fillText(`${t.liveRiders}/${Math.max(t.total, 1)} LIVE`, 73, 18);
+
+    const fuelColor = t.fuelKm == null ? '#9CA3AF' : t.fuelKm <= 15 ? '#EF4444' : t.fuelKm <= 35 ? '#F59E0B' : '#10B981';
+    ctx.textAlign = 'right';
+    ctx.font = `800 9px ${FONT}`;
+    ctx.fillStyle = fuelColor;
+    ctx.fillText(t.fuelKm != null ? `⛽ ${Math.round(t.fuelKm)}k` : '⛽ --', width - 10, 18);
+
+    // Middle-Right: Next Stop + ETA
+    if (t.stop) {
+      const stopIcon = t.stop.type === 'fuel' ? '⛽' : t.stop.type === 'food' ? '🍲' : '📌';
+      const paceKmh = Math.max(t.roundedSpeed, t.avgSpeed, 35);
+      const etaMins = t.stopDist != null ? Math.max(1, Math.round((t.stopDist / paceKmh) * 60)) : null;
+      const distStr = t.stopDist != null ? `${t.stopDist.toFixed(1)}k` : '--';
+      const etaStr = etaMins != null ? ` · ~${etaMins}m` : '';
+      const shortName = t.stop.name.length > 13 ? `${t.stop.name.slice(0, 12)}…` : t.stop.name;
+
+      ctx.textAlign = 'left';
+      ctx.font = `700 9.5px ${FONT}`;
+      ctx.fillStyle = '#F0C23A';
+      ctx.fillText(`${stopIcon} ${shortName}`, 64, 35);
+      ctx.font = `600 8.5px ${FONT}`;
+      ctx.fillStyle = '#9CA3AF';
+      ctx.fillText(`${distStr}${etaStr} · AVG ${t.avgSpeed}`, 64, 48);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.font = `700 9.5px ${FONT}`;
+      ctx.fillStyle = '#9CA3AF';
+      ctx.fillText(`AVG ${t.avgSpeed} km/h${t.deltaLabel}`, 64, 40);
+    }
+
+    // Bottom Strip: Priority Alert / Pacing Cue
+    ctx.fillStyle = t.bannerBg;
+    ctx.strokeStyle = t.bannerBorder;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    drawRoundRect(ctx, 8, 72, width - 16, 23, 6);
+    drawRoundRect(ctx, 8, 57, width - 16, 21, 5.5);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.font = `800 9.5px ${FONT}`;
-    ctx.fillStyle = bannerColor;
-    ctx.fillText(bannerText, width / 2, 87);
+    ctx.fillStyle = t.bannerColor;
+    ctx.fillText(t.bannerText, width / 2, 71);
+  }, [computeTelemetry]);
+
+  // 60 FPS Motorsport Cockpit Engine (204 x 324 logical @ 3x HiDPI)
+  const drawFrame = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number, time: number) => {
+    const t = computeTelemetry(time);
+    const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+    // Gradient Backdrop
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    bgGrad.addColorStop(0, '#080A0F');
+    bgGrad.addColorStop(1, '#0E131E');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = t.sos ? '#EF4444' : t.offRoute ? '#F59E0B' : 'rgba(240, 194, 58, 0.5)';
+    ctx.strokeRect(1, 1, width - 2, height - 2);
 
     // =========================================================================
-    // 4. NEXT PINNED STOP + ETA CARD (y: 99 - 131px)
+    // 1. TOP STATUS BAR: Live Indicator & Clock (y: 0 - 24px)
     // =========================================================================
-    ctx.fillStyle = '#12161E';
-    ctx.strokeStyle = '#1D2431';
+    ctx.fillStyle = '#10B981';
+    ctx.beginPath();
+    ctx.arc(13, 13, 2.8 + t.pulse * 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.font = `800 9.5px ${FONT}`;
+    ctx.fillStyle = '#10B981';
+    ctx.fillText(`${t.liveRiders}/${Math.max(t.total, 1)} LIVE`, 21, 16.5);
+
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    ctx.textAlign = 'right';
+    ctx.font = `600 9.5px ${FONT}`;
+    ctx.fillStyle = '#9CA3AF';
+    ctx.fillText(timeStr, width - 9, 16.5);
+
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#18202D';
+    ctx.beginPath();
+    ctx.moveTo(8, 24);
+    ctx.lineTo(width - 8, 24);
+    ctx.stroke();
+
+    // =========================================================================
+    // 2. HERO MOTORSPORT SPEED ARC + FUEL + PACK PACE (y: 26 - 80px)
+    // =========================================================================
+    drawSpeedArc(ctx, 37, 53, 22, t.roundedSpeed, FONT);
+
+    // Fuel Range Pill (Top-Right)
+    const fuelColor = t.fuelKm == null ? '#9CA3AF' : t.fuelKm <= 15 ? '#EF4444' : t.fuelKm <= 35 ? '#F59E0B' : '#10B981';
+    const fuelBg = t.fuelKm == null ? '#12161E' : t.fuelKm <= 15 ? 'rgba(239, 68, 68, 0.18)' : t.fuelKm <= 35 ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.15)';
+    ctx.fillStyle = fuelBg;
+    ctx.strokeStyle = fuelColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    drawRoundRect(ctx, 8, 99, width - 16, 32, 6);
+    drawRoundRect(ctx, 74, 31, width - 84, 21, 10.5);
     ctx.fill();
     ctx.stroke();
 
-    if (stop) {
-      const stopIcon = stop.type === 'fuel' ? '⛽' : stop.type === 'food' ? '🍲' : '📌';
-      const stopShort = stop.name.length > 15 ? `${stop.name.slice(0, 14)}…` : stop.name;
+    ctx.textAlign = 'center';
+    ctx.font = `800 9.5px ${FONT}`;
+    ctx.fillStyle = fuelColor;
+    ctx.fillText(t.fuelKm != null ? `⛽ ${Math.round(t.fuelKm)} km left` : '⛽ Fuel unset', 74 + (width - 84) / 2, 45);
+
+    // Pack Average Pace Pill (Below Fuel Pill)
+    ctx.fillStyle = '#121722';
+    ctx.strokeStyle = '#1E2736';
+    ctx.beginPath();
+    drawRoundRect(ctx, 74, 56, width - 84, 19, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = `700 9px ${FONT}`;
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillText(`PACK AVG ${t.avgSpeed}k/h${t.deltaLabel}`, 74 + (width - 84) / 2, 68.5);
+
+    // =========================================================================
+    // 3. PRIORITY ALERT / CONVOY PACING BANNER (y: 81 - 104px)
+    // =========================================================================
+    ctx.fillStyle = t.bannerBg;
+    ctx.strokeStyle = t.bannerBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    drawRoundRect(ctx, 8, 81, width - 16, 23, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = `800 9.5px ${FONT}`;
+    ctx.fillStyle = t.bannerColor;
+    ctx.fillText(t.bannerText, width / 2, 96);
+
+    // =========================================================================
+    // 4. NEXT PINNED STOP + ETA CARD (y: 108 - 142px)
+    // =========================================================================
+    const cardGrad = ctx.createLinearGradient(0, 108, 0, 142);
+    cardGrad.addColorStop(0, '#141A26');
+    cardGrad.addColorStop(1, '#10141D');
+    ctx.fillStyle = cardGrad;
+    ctx.strokeStyle = '#1F2838';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    drawRoundRect(ctx, 8, 108, width - 16, 34, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    if (t.stop) {
+      const stopIcon = t.stop.type === 'fuel' ? '⛽' : t.stop.type === 'food' ? '🍲' : '📌';
+      const stopShort = t.stop.name.length > 16 ? `${t.stop.name.slice(0, 15)}…` : t.stop.name;
 
       ctx.textAlign = 'left';
-      ctx.font = `800 9.5px ${FONT}`;
+      ctx.font = `800 10px ${FONT}`;
       ctx.fillStyle = '#F0C23A';
-      ctx.fillText(`${stopIcon} ${stopShort}`, 14, 112.5);
+      ctx.fillText(`${stopIcon} ${stopShort}`, 14, 122.5);
 
       ctx.textAlign = 'right';
       ctx.font = `800 9.5px ${FONT}`;
       ctx.fillStyle = '#E5E7EB';
-      ctx.fillText(`${arrived}/${Math.max(total, 1)}`, width - 14, 112.5);
+      ctx.fillText(`${t.arrived}/${Math.max(t.total, 1)}`, width - 14, 122.5);
 
-      const paceKmh = Math.max(roundedSpeed, avgSpeed, 35);
-      const etaMins = stopDist != null ? Math.max(1, Math.round((stopDist / paceKmh) * 60)) : null;
-      const distLabel = stopDist != null ? `${stopDist.toFixed(1)} km` : 'Dist --';
+      const paceKmh = Math.max(t.roundedSpeed, t.avgSpeed, 35);
+      const etaMins = t.stopDist != null ? Math.max(1, Math.round((t.stopDist / paceKmh) * 60)) : null;
+      const distLabel = t.stopDist != null ? `${t.stopDist.toFixed(1)} km` : 'Dist --';
       const etaLabel = etaMins != null ? ` · ~${etaMins}m ETA` : '';
 
       ctx.textAlign = 'left';
       ctx.font = `600 9px ${FONT}`;
       ctx.fillStyle = '#9CA3AF';
-      ctx.fillText(`${distLabel}${etaLabel}`, 14, 125);
+      ctx.fillText(`${distLabel}${etaLabel}`, 14, 135.5);
     } else {
       ctx.textAlign = 'left';
       ctx.font = `700 9.5px ${FONT}`;
       ctx.fillStyle = '#9CA3AF';
-      ctx.fillText('📌 No stop pinned', 14, 113);
+      ctx.fillText('📌 No stop pinned', 14, 123);
       ctx.font = `500 8.5px ${FONT}`;
-      ctx.fillText('Free ride mode active', 14, 125);
+      ctx.fillText('Free ride mode active', 14, 135.5);
     }
 
-    // Helper to render a slim vertical rider section (IN FRONT or BEHIND)
+    // Helper: Upgraded Vertical Rider Stacks with Accent Bar, Avatar, Gap Bar & Distance Pill
     const drawRiderSection = (
       title: string,
       titleColor: string,
@@ -424,48 +567,51 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       emptySub: string,
       isBehindSection: boolean
     ) => {
-      const cardH = 68;
-      ctx.fillStyle = '#12161E';
-      ctx.strokeStyle = '#1D2431';
+      const cardH = 70;
+      const sGrad = ctx.createLinearGradient(0, yStart, 0, yStart + cardH);
+      sGrad.addColorStop(0, '#131823');
+      sGrad.addColorStop(1, '#0F131C');
+      ctx.fillStyle = sGrad;
+      ctx.strokeStyle = '#1E2736';
       ctx.lineWidth = 1;
       ctx.beginPath();
       drawRoundRect(ctx, 8, yStart, width - 16, cardH, 6);
       ctx.fill();
       ctx.stroke();
 
-      // Left colored accent stripe for instant 0.3s glance differentiation
+      // Left colored accent stripe
       ctx.fillStyle = titleColor;
       ctx.beginPath();
       drawRoundRect(ctx, 8, yStart + 5, 2.5, cardH - 10, 1.2);
       ctx.fill();
 
-      // Header row
+      // Header
       ctx.textAlign = 'left';
       ctx.font = `900 9px ${FONT}`;
       ctx.fillStyle = titleColor;
-      ctx.fillText(`${arrow} ${title} (${list.length})`, 16, yStart + 13.5);
+      ctx.fillText(`${arrow} ${title} (${list.length})`, 16, yStart + 14);
 
       if (list.length > 2) {
         ctx.textAlign = 'right';
         ctx.font = `700 8.5px ${FONT}`;
         ctx.fillStyle = '#9CA3AF';
-        ctx.fillText(`+${list.length - 2} more`, width - 13, yStart + 13.5);
+        ctx.fillText(`+${list.length - 2} more`, width - 13, yStart + 14);
       }
 
       if (list.length === 0) {
         ctx.textAlign = 'left';
         ctx.font = `700 10px ${FONT}`;
         ctx.fillStyle = emptyPrimaryColor;
-        ctx.fillText(emptyPrimary, 16, yStart + 36);
+        ctx.fillText(emptyPrimary, 16, yStart + 37);
         ctx.font = `500 8.5px ${FONT}`;
         ctx.fillStyle = '#9CA3AF';
-        ctx.fillText(emptySub, 16, yStart + 50);
+        ctx.fillText(emptySub, 16, yStart + 51);
         return;
       }
 
       list.slice(0, 2).forEach((r, idx) => {
-        const rowTop = yStart + 19 + idx * 23;
-        const rowH = 21;
+        const rowTop = yStart + 19 + idx * 24;
+        const rowH = 22;
         const isLag = isBehindSection && (r.relativeDistanceMeters ?? 0) > 1200;
         const accentColor = r.isStale
           ? '#6B7280'
@@ -473,8 +619,7 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
             ? (isLag ? '#EF4444' : '#F59E0B')
             : '#10B981';
 
-        // Subtle row card container
-        ctx.fillStyle = '#171D28';
+        ctx.fillStyle = '#181F2D';
         ctx.beginPath();
         drawRoundRect(ctx, 14, rowTop, width - 26, rowH, 4.5);
         ctx.fill();
@@ -484,42 +629,42 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         const cy = rowTop + rowH / 2;
         ctx.fillStyle = r.isCaptain ? '#F0C23A' : accentColor;
         ctx.beginPath();
-        ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 6.8, 0, Math.PI * 2);
         ctx.fill();
 
         const initial = (r.userName || '?').trim().charAt(0).toUpperCase();
         ctx.textAlign = 'center';
         ctx.font = `900 8px ${FONT}`;
-        ctx.fillStyle = '#090B0E';
+        ctx.fillStyle = '#080A0F';
         ctx.fillText(initial, cx, cy + 2.8);
 
-        // Rider name + status prefix
+        // Name
         const prefix = isLag ? '⚠️' : r.isCaptain ? '👑' : '';
-        const maxLen = prefix ? 7 : 9;
+        const maxLen = prefix ? 8 : 10;
         const cleanName = r.userName.length > maxLen ? `${r.userName.slice(0, maxLen - 1)}…` : r.userName;
         ctx.textAlign = 'left';
         ctx.font = `700 9.5px ${FONT}`;
         ctx.fillStyle = r.isStale ? '#9CA3AF' : '#FFFFFF';
-        ctx.fillText(`${prefix}${cleanName}`, 33, rowTop + 13.5);
+        ctx.fillText(`${prefix}${cleanName}`, 34, rowTop + 14);
 
-        // Speed or Stale age tag (aligned cleanly left of the distance pill)
+        // Speed or Stale tag
         if (r.isStale) {
           ctx.textAlign = 'right';
           ctx.font = `600 8px ${FONT}`;
           ctx.fillStyle = '#9CA3AF';
-          ctx.fillText(r.staleAgeLabel ? `🕒${r.staleAgeLabel}` : '🕒stale', width - 58, rowTop + 13.5);
+          ctx.fillText(r.staleAgeLabel ? `🕒${r.staleAgeLabel}` : '🕒stale', width - 60, rowTop + 14);
         } else if (r.speedKmh != null && r.speedKmh > 0) {
           ctx.textAlign = 'right';
           ctx.font = `600 8px ${FONT}`;
           ctx.fillStyle = '#9CA3AF';
-          ctx.fillText(`${Math.round(r.speedKmh)}k`, width - 58, rowTop + 13.5);
+          ctx.fillText(`${Math.round(r.speedKmh)}k`, width - 60, rowTop + 14);
         }
 
-        // Distance badge pill on the right
-        const pillW = 42;
+        // Distance badge pill
+        const pillW = 44;
         const pillH = 15;
         const pillX = width - 14 - pillW;
-        const pillY = rowTop + 3;
+        const pillY = rowTop + 3.5;
         ctx.fillStyle = r.isStale
           ? 'rgba(107, 114, 128, 0.2)'
           : isBehindSection
@@ -532,64 +677,44 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         ctx.textAlign = 'center';
         ctx.font = `900 9px ${FONT}`;
         ctx.fillStyle = accentColor;
-        ctx.fillText(`${formatDist(r.relativeDistanceMeters)} ${arrow}`, pillX + pillW / 2, rowTop + 13.5);
+        ctx.fillText(`${formatDist(r.relativeDistanceMeters)} ${arrow}`, pillX + pillW / 2, rowTop + 14);
       });
     };
 
     // =========================================================================
-    // 5. VERTICAL RIDER STACK: IN FRONT (y: 135 - 203px)
+    // 5 & 6. VERTICAL RIDER STACKS: IN FRONT & BEHIND
     // =========================================================================
-    drawRiderSection(
-      'IN FRONT',
-      '#10B981',
-      ridersAhead,
-      135,
-      '▲',
-      '👑 You lead convoy',
-      '#F0C23A',
-      'No riders ahead',
-      false
-    );
+    drawRiderSection('IN FRONT', '#10B981', t.ridersAhead, 146, '▲', '👑 You lead convoy', '#F0C23A', 'No riders ahead', false);
+    drawRiderSection('BEHIND', '#F59E0B', t.ridersBehind, 220, '▼', '🏁 You are at tail', '#E5E7EB', 'Sweep position', true);
 
     // =========================================================================
-    // 6. VERTICAL RIDER STACK: BEHIND (y: 207 - 275px)
+    // 7. GLOWING CONVOY ROUTE TRACK (y: 294 - 320px)
     // =========================================================================
-    drawRiderSection(
-      'BEHIND',
-      '#F59E0B',
-      ridersBehind,
-      207,
-      '▼',
-      '🏁 You are at tail',
-      '#E5E7EB',
-      'Sweep position',
-      true
-    );
-
-    // =========================================================================
-    // 7. MICRO CONVOY RAIL TICKER (y: 280 - 306px)
-    // =========================================================================
-    const railY = 295;
-    const railLeft = 14;
-    const railRight = width - 14;
+    const railY = 309;
+    const railLeft = 16;
+    const railRight = width - 16;
     const railWidth = railRight - railLeft;
 
+    const trackGrad = ctx.createLinearGradient(railLeft, 0, railRight, 0);
+    trackGrad.addColorStop(0, '#1E293B');
+    trackGrad.addColorStop(0.5, '#334155');
+    trackGrad.addColorStop(1, '#10B981');
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#181E27';
+    ctx.strokeStyle = trackGrad;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(railLeft, railY);
     ctx.lineTo(railRight, railY);
     ctx.stroke();
 
-    riderList.forEach((r, idx) => {
+    t.riderList.forEach((r, idx) => {
       const pct = Math.min(96, Math.max(4, r.progressPercent ?? (20 + idx * 18)));
       const pipX = railLeft + (railWidth * pct) / 100;
 
       if (r.isMe) {
-        ctx.fillStyle = 'rgba(240, 194, 58, 0.25)';
+        ctx.fillStyle = 'rgba(240, 194, 58, 0.28)';
         ctx.beginPath();
-        ctx.arc(pipX, railY, 7 + pulse * 2, 0, Math.PI * 2);
+        ctx.arc(pipX, railY, 7 + t.pulse * 2, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.fillStyle = '#F0C23A';
@@ -598,7 +723,7 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         ctx.fill();
 
         ctx.textAlign = 'center';
-        ctx.font = `900 8.5px ${FONT}`;
+        ctx.font = `900 8px ${FONT}`;
         ctx.fillStyle = '#F0C23A';
         ctx.fillText('YOU', pipX, railY - 8);
       } else {
@@ -608,9 +733,9 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         ctx.fill();
       }
     });
-  }, []);
+  }, [computeTelemetry]);
 
-  // Animation Loop: 60 FPS at 3x HiDPI (1260 x 465)
+  // Animation Loop: 60 FPS @ 3x HiDPI
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -621,18 +746,37 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
 
     const render = (time: number) => {
       if (!isRunning) return;
+      const inAppMini = isCompactRef.current;
+      const targetH = inAppMini ? MINI_HEIGHT : HUD_HEIGHT;
+      if (canvas.height !== targetH * HUD_SCALE) {
+        canvas.height = targetH * HUD_SCALE;
+      }
+
       ctx.save();
       ctx.scale(HUD_SCALE, HUD_SCALE);
-      drawFrame(ctx, HUD_WIDTH, HUD_HEIGHT, time);
+      if (inAppMini) {
+        drawMiniFrame(ctx, HUD_WIDTH, MINI_HEIGHT, time);
+      } else {
+        drawFrame(ctx, HUD_WIDTH, HUD_HEIGHT, time);
+      }
       ctx.restore();
 
       const docCanvas = docPipCanvasRef.current;
       if (docCanvas) {
+        const docMini = docPipCompactRef.current;
+        const docTargetH = docMini ? MINI_HEIGHT : HUD_HEIGHT;
+        if (docCanvas.height !== docTargetH * HUD_SCALE) {
+          docCanvas.height = docTargetH * HUD_SCALE;
+        }
         const docCtx = docCanvas.getContext('2d');
         if (docCtx) {
           docCtx.save();
           docCtx.scale(HUD_SCALE, HUD_SCALE);
-          drawFrame(docCtx, HUD_WIDTH, HUD_HEIGHT, time);
+          if (docMini) {
+            drawMiniFrame(docCtx, HUD_WIDTH, MINI_HEIGHT, time);
+          } else {
+            drawFrame(docCtx, HUD_WIDTH, HUD_HEIGHT, time);
+          }
           docCtx.restore();
         }
       }
@@ -646,7 +790,7 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
       isRunning = false;
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     };
-  }, [drawFrame]);
+  }, [drawFrame, drawMiniFrame]);
 
   // Close PiP HUD (Document PiP, Video OS PiP, and in-app floating ribbon)
   const closePip = useCallback(async () => {
@@ -693,7 +837,11 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
     const docPip = typeof window !== 'undefined' ? (window as WindowWithDocPiP).documentPictureInPicture : undefined;
     if (!forceInApp && docPip && typeof docPip.requestWindow === 'function') {
       try {
-        const pipWin = await docPip.requestWindow({ width: HUD_WIDTH, height: HUD_HEIGHT + 36 });
+        const pipWin = await docPip.requestWindow({
+          width: HUD_WIDTH,
+          height: HUD_HEIGHT + 36,
+          preferInitialWindowPlacement: true,
+        });
         docPipWindowRef.current = pipWin;
 
         pipWin.document.title = 'Payanam Live HUD';
@@ -731,18 +879,28 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         actionBar.style.borderTop = '1px solid #1E2430';
         actionBar.style.flexShrink = '0';
 
+        docPipCompactRef.current = false;
         let isDocMini = false;
+        const flashSent = (btn: HTMLButtonElement, orig: string) => {
+          btn.textContent = '✓';
+          btn.style.borderColor = '#10B981';
+          setTimeout(() => {
+            btn.textContent = orig;
+            btn.style.borderColor = 'rgba(255,255,255,0.14)';
+          }, 1100);
+        };
         const actions: { label: string; onClick: (btn: HTMLButtonElement) => void; accent?: boolean }[] = [
-          { label: '✋', onClick: () => onQuickStatus?.('Wait up!') },
-          { label: '⛽', onClick: () => onQuickStatus?.('Need fuel') },
-          { label: '👍', onClick: () => onQuickStatus?.('All good') },
+          { label: '✋', onClick: (btn) => { onQuickStatus?.('Wait up!'); flashSent(btn, '✋'); } },
+          { label: '⛽', onClick: (btn) => { onQuickStatus?.('Need fuel'); flashSent(btn, '⛽'); } },
+          { label: '👍', onClick: (btn) => { onQuickStatus?.('All good'); flashSent(btn, '👍'); } },
           {
             label: '⤡ Mini',
             onClick: (btn) => {
               isDocMini = !isDocMini;
+              docPipCompactRef.current = isDocMini;
               btn.textContent = isDocMini ? '⤢ Full' : '⤡ Mini';
               try {
-                pipWin.resizeTo(HUD_WIDTH, isDocMini ? 140 : HUD_HEIGHT + 36);
+                pipWin.resizeTo(HUD_WIDTH, isDocMini ? MINI_HEIGHT + 36 : HUD_HEIGHT + 36);
               } catch {
                 // ignore resize restrictions
               }
@@ -937,7 +1095,8 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
                   ? { bottom: 'calc(96px + env(safe-area-inset-bottom, 0px))' }
                   : { top: 'calc(76px + env(safe-area-inset-top, 0px))' }),
                 right: 10,
-                width: 'min(62vw, 212px)',
+                width: 'min(64vw, 220px)',
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)`,
                 zIndex: 9999,
                 opacity: 1,
                 pointerEvents: 'auto',
@@ -946,12 +1105,12 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
             : {
                 top: -9999,
                 left: -9999,
-                width: 212,
+                width: 220,
                 opacity: 0,
                 pointerEvents: 'none',
                 visibility: 'hidden',
               }),
-          backgroundColor: 'rgba(9, 11, 14, 0.96)',
+          backgroundColor: 'rgba(8, 10, 15, 0.96)',
           backdropFilter: 'blur(16px)',
           WebkitBackdropFilter: 'blur(16px)',
           border: '1.5px solid rgba(240, 194, 58, 0.8)',
@@ -966,27 +1125,52 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
           transition: 'opacity 0.15s ease',
         }}
       >
-        {/* Header strip: Title, Compact toggle, Dock position switch, Close */}
+        {/* Header strip: Draggable handle, Title, Sent indicator, Compact toggle, Dock position switch, Close */}
         <div
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            dragStartRef.current = {
+              pointerX: e.clientX,
+              pointerY: e.clientY,
+              origX: dragOffset.x,
+              origY: dragOffset.y,
+            };
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (!dragStartRef.current) return;
+            const dx = e.clientX - dragStartRef.current.pointerX;
+            const dy = e.clientY - dragStartRef.current.pointerY;
+            setDragOffset({ x: dragStartRef.current.origX + dx, y: dragStartRef.current.origY + dy });
+          }}
+          onPointerUp={() => {
+            dragStartRef.current = null;
+          }}
+          onPointerCancel={() => {
+            dragStartRef.current = null;
+          }}
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '2px 2px',
+            cursor: 'grab',
+            touchAction: 'none',
+            userSelect: 'none',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{ fontSize: 12 }}>📺</span>
+            <span style={{ fontSize: 11, opacity: 0.7 }}>⋮⋮</span>
             <span
               style={{
                 fontSize: 10,
                 fontWeight: 900,
                 letterSpacing: 0.6,
                 textTransform: 'uppercase',
-                color: '#F0C23A',
+                color: sentBadge ? '#10B981' : '#F0C23A',
               }}
             >
-              Live HUD
+              {sentBadge ? `✓ ${sentBadge}` : 'Live HUD'}
             </span>
           </div>
 
@@ -1056,20 +1240,18 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
           </div>
         </div>
 
-        {/* Persistent 60 FPS Canvas in 3x HiDPI Vertical Ratio (cropped in Mini mode) */}
+        {/* Persistent 60 FPS Canvas in 3x HiDPI Vertical / Mini Ratio */}
         <div
           style={{
             width: '100%',
             overflow: 'hidden',
             borderRadius: 10,
-            maxHeight: isCompact ? 98 : 340,
-            transition: 'max-height 0.18s ease',
           }}
         >
           <canvas
             ref={canvasRef}
             width={HUD_WIDTH * HUD_SCALE}
-            height={HUD_HEIGHT * HUD_SCALE}
+            height={(isCompact ? MINI_HEIGHT : HUD_HEIGHT) * HUD_SCALE}
             style={{
               width: '100%',
               height: 'auto',
@@ -1082,39 +1264,29 @@ export const PictureInPictureHud: React.FC<PictureInPictureHudProps> = ({
         {/* Interactive 1-Tap Glove-Friendly Quick Actions */}
         {onQuickStatus && (
           <div style={{ display: 'flex', gap: 4 }}>
-            <button
-              type="button"
-              onClick={() => onQuickStatus('Wait up!')}
-              style={{
-                flex: 1, padding: '5px 2px', borderRadius: 8,
-                border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)',
-                color: '#FFFFFF', fontSize: 10, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation',
-              }}
-            >
-              ✋ Wait
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickStatus('Need fuel')}
-              style={{
-                flex: 1, padding: '5px 2px', borderRadius: 8,
-                border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)',
-                color: '#FFFFFF', fontSize: 10, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation',
-              }}
-            >
-              ⛽ Fuel
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickStatus('All good')}
-              style={{
-                flex: 1, padding: '5px 2px', borderRadius: 8,
-                border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.06)',
-                color: '#FFFFFF', fontSize: 10, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation',
-              }}
-            >
-              👍 OK
-            </button>
+            {([
+              { label: '✋ Wait', value: 'Wait up!' },
+              { label: '⛽ Fuel', value: 'Need fuel' },
+              { label: '👍 OK', value: 'All good' },
+            ] as const).map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => {
+                  onQuickStatus(item.value);
+                  setSentBadge(item.label);
+                  setTimeout(() => setSentBadge(null), 1400);
+                }}
+                style={{
+                  flex: 1, padding: '5px 2px', borderRadius: 8,
+                  border: sentBadge === item.label ? '1px solid #10B981' : '1px solid rgba(255,255,255,0.14)',
+                  background: sentBadge === item.label ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.06)',
+                  color: '#FFFFFF', fontSize: 10, fontWeight: 700, cursor: 'pointer', touchAction: 'manipulation',
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
         )}
       </div>
