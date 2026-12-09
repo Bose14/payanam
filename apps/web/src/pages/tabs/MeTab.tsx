@@ -101,28 +101,63 @@ export default function MeTab() {
         <AchievementsShowcase data={achievements} loading={achLoading} variant="strip" />
       </div>
 
-      <div className="pz-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span>Achievements & Badges</span>
-        <button
-          type="button"
-          className="pz-btn small"
-          style={{ padding: '3px 10px', fontSize: 11.5 }}
-          onClick={() => setShowAllBadges((v) => !v)}
-        >
-          {showAllBadges ? 'Hide trophy case' : 'View all'}
-        </button>
+      <div className="pz-label">Achievements & Badges</div>
+      <div
+        className="pz-card"
+        style={{
+          border: '1.5px solid rgba(240, 194, 58, 0.45)',
+          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
+        }}
+      >
+        {!showAllBadges ? (
+          <>
+            <AchievementsShowcase
+              data={achievements}
+              loading={achLoading}
+              variant="shelf"
+              onRetry={loadAchievements}
+            />
+            <button
+              type="button"
+              onClick={() => setShowAllBadges(true)}
+              style={{
+                marginTop: 12,
+                width: '100%',
+                padding: '10px 14px',
+                borderRadius: 12,
+                border: 'none',
+                backgroundColor: 'var(--pz-accent)',
+                color: 'var(--pz-on-accent)',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                touchAction: 'manipulation',
+              }}
+            >
+              🏅 View Progress, Details & Pin Badges
+            </button>
+          </>
+        ) : (
+          <>
+            <AchievementsShowcase
+              data={achievements}
+              loading={achLoading}
+              variant="full"
+              onToggleFeatured={handleToggleFeatured}
+              togglingId={togglingBadgeId}
+              onRetry={loadAchievements}
+            />
+            <button
+              type="button"
+              className="pz-btn small"
+              style={{ marginTop: 12, width: '100%' }}
+              onClick={() => setShowAllBadges(false)}
+            >
+              ▲ Show compact medal shelf
+            </button>
+          </>
+        )}
       </div>
-      {showAllBadges && (
-        <div style={{ marginBottom: 16 }}>
-          <AchievementsShowcase
-            data={achievements}
-            loading={achLoading}
-            variant="full"
-            onToggleFeatured={handleToggleFeatured}
-            togglingId={togglingBadgeId}
-          />
-        </div>
-      )}
 
       <div className="pz-label">Rider profile</div>
       <div className="pz-card">

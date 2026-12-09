@@ -4,9 +4,10 @@ import type { AchievementItem, AchievementsResponse, AchievementTier } from '../
 export interface AchievementsShowcaseProps {
   data: AchievementsResponse | null;
   loading?: boolean;
-  variant?: 'strip' | 'full';
+  variant?: 'strip' | 'shelf' | 'full';
   onToggleFeatured?: (achievementId: string) => void;
   togglingId?: string | null;
+  onRetry?: () => void;
 }
 
 const TIER_STYLES: Record<
@@ -62,6 +63,7 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
   variant = 'full',
   onToggleFeatured,
   togglingId = null,
+  onRetry,
 }) => {
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
 
@@ -73,12 +75,107 @@ export const AchievementsShowcase: React.FC<AchievementsShowcaseProps> = ({
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    if (variant === 'strip') return null;
+    return (
+      <div
+        style={{
+          padding: '14px',
+          borderRadius: 14,
+          backgroundColor: 'var(--pz-bg)',
+          border: '1px solid var(--pz-line)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
+        <span style={{ fontSize: 12.5, color: 'var(--pz-muted)' }}>
+          Could not load achievements right now. Make sure the API server is running.
+        </span>
+        {onRetry && (
+          <button type="button" className="pz-btn small" onClick={onRetry}>
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
 
   const { achievements, summary } = data;
   const unlockedList = achievements.filter((a) => a.unlocked);
   const featuredBadges = unlockedList.filter((a) => a.featured);
   const stripBadges = (featuredBadges.length > 0 ? featuredBadges : unlockedList).slice(0, 3);
+
+  // Steam-style always-visible Medal Shelf (used on MeTab)
+  if (variant === 'shelf') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={styles.levelCircle}>
+            <div style={{ fontSize: 8.5, fontWeight: 800, color: 'var(--pz-muted)', letterSpacing: 0.6 }}>
+              LVL
+            </div>
+            <div style={{ fontSize: 19, fontWeight: 900, color: 'var(--pz-accent)', lineHeight: 1.05 }}>
+              {summary.level}
+            </div>
+          </div>
+
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+              <span style={{ fontSize: 14, fontWeight: 900, color: 'var(--pz-ink)' }}>
+                {summary.unlockedCount} / {summary.totalCount} Badges Unlocked
+              </span>
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--pz-accent)' }}>
+                {summary.totalXp} XP · {summary.completionPercent}%
+              </span>
+            </div>
+            <div style={styles.progressTrack}>
+              <div style={{ ...styles.progressFill, width: `${summary.completionPercent}%` }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Medal Shelf Grid */}
+        <div style={styles.shelfGrid}>
+          {achievements.map((ach) => {
+            const tier = TIER_STYLES[ach.tier];
+            return (
+              <div
+                key={ach.id}
+                title={`${ach.title} (${tier.label}) — ${ach.description}`}
+                style={{
+                  ...styles.shelfItem,
+                  borderColor: ach.unlocked ? tier.border : 'var(--pz-line)',
+                  backgroundColor: ach.unlocked ? tier.bg : 'var(--pz-bg)',
+                  boxShadow: ach.unlocked ? tier.glow : 'none',
+                  opacity: ach.unlocked ? 1 : 0.6,
+                }}
+              >
+                <span style={{ fontSize: 20, filter: ach.unlocked ? 'none' : 'grayscale(100%)' }}>
+                  {ach.icon}
+                </span>
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 800,
+                    color: ach.unlocked ? 'var(--pz-ink)' : 'var(--pz-muted)',
+                    textAlign: 'center',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {ach.title}
+                </span>
+                <span style={{ fontSize: 9, fontWeight: 700, color: ach.unlocked ? tier.color : 'var(--pz-muted)' }}>
+                  {ach.unlocked ? '✓ Earned' : `${ach.progress}/${ach.target}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   // Compact Steam-style Profile Header Badge Strip
   if (variant === 'strip') {
@@ -342,6 +439,21 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '4px 9px',
     borderRadius: 10,
     border: '1px solid',
+  },
+  shelfGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))',
+    gap: 8,
+  },
+  shelfItem: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    padding: '8px 6px',
+    borderRadius: 12,
+    border: '1.5px solid',
   },
   fullWrap: {
     display: 'flex',
