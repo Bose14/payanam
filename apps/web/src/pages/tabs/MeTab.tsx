@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme, ThemeMode } from '../../context/ThemeContext';
-import { authService } from '../../services/api';
+import { authService, profileService, AchievementsResponse } from '../../services/api';
 import PipSettingsCard from '../../components/PipSettingsCard';
+import AchievementsShowcase from '../../components/AchievementsShowcase';
 
 const MODES: Array<[ThemeMode, string]> = [['auto', 'Auto'], ['day', 'Light'], ['night', 'Dark']];
 
@@ -14,6 +15,36 @@ export default function MeTab() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [achievements, setAchievements] = useState<AchievementsResponse | null>(null);
+  const [achLoading, setAchLoading] = useState(true);
+  const [showAllBadges, setShowAllBadges] = useState(false);
+  const [togglingBadgeId, setTogglingBadgeId] = useState<string | null>(null);
+
+  const loadAchievements = useCallback(() => {
+    setAchLoading(true);
+    profileService
+      .getAchievements()
+      .then((res) => setAchievements(res))
+      .catch(() => { /* ignore */ })
+      .finally(() => setAchLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadAchievements();
+  }, [loadAchievements]);
+
+  const handleToggleFeatured = async (achievementId: string) => {
+    setTogglingBadgeId(achievementId);
+    try {
+      await profileService.toggleFeaturedBadge(achievementId);
+      const updated = await profileService.getAchievements();
+      setAchievements(updated);
+    } catch {
+      /* ignore */
+    } finally {
+      setTogglingBadgeId(null);
+    }
+  };
 
   const initial = (user?.fullName || 'R').charAt(0).toUpperCase();
   const contact = user?.phone || user?.email || '';
@@ -67,7 +98,31 @@ export default function MeTab() {
             {user?.bike && <div className="pz-note">{user.bike}</div>}
           </div>
         </div>
+        <AchievementsShowcase data={achievements} loading={achLoading} variant="strip" />
       </div>
+
+      <div className="pz-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>Achievements & Badges</span>
+        <button
+          type="button"
+          className="pz-btn small"
+          style={{ padding: '3px 10px', fontSize: 11.5 }}
+          onClick={() => setShowAllBadges((v) => !v)}
+        >
+          {showAllBadges ? 'Hide trophy case' : 'View all'}
+        </button>
+      </div>
+      {showAllBadges && (
+        <div style={{ marginBottom: 16 }}>
+          <AchievementsShowcase
+            data={achievements}
+            loading={achLoading}
+            variant="full"
+            onToggleFeatured={handleToggleFeatured}
+            togglingId={togglingBadgeId}
+          />
+        </div>
+      )}
 
       <div className="pz-label">Rider profile</div>
       <div className="pz-card">

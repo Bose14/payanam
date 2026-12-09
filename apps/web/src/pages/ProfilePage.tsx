@@ -2,9 +2,10 @@ import { useToast } from '../hooks/useToast';
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { profileService, RiderProfile } from '../services/api';
+import { profileService, RiderProfile, AchievementsResponse } from '../services/api';
 import Navbar from '../components/Navbar';
 import Icon from '../components/Icon';
+import AchievementsShowcase from '../components/AchievementsShowcase';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const RIDING_STYLES = [
@@ -24,6 +25,8 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [toast, showNotification] = useToast();
   const [showSosModal, setShowSosModal] = useState(false);
+  const [achievements, setAchievements] = useState<AchievementsResponse | null>(null);
+  const [togglingBadgeId, setTogglingBadgeId] = useState<string | null>(null);
 
   // Form states
   const [fullName, setFullName] = useState('');
@@ -67,7 +70,26 @@ export default function ProfilePage() {
         setFullName(user?.fullName || '');
       })
       .finally(() => setLoading(false));
+
+    profileService
+      .getAchievements()
+      .then((ach) => setAchievements(ach))
+      .catch(() => { /* ignore */ });
   }, [user]);
+
+  const handleToggleFeatured = async (achievementId: string) => {
+    setTogglingBadgeId(achievementId);
+    try {
+      await profileService.toggleFeaturedBadge(achievementId);
+      const updated = await profileService.getAchievements();
+      setAchievements(updated);
+      showNotification('Profile badge showcase updated!');
+    } catch {
+      showNotification('Could not update featured badge.');
+    } finally {
+      setTogglingBadgeId(null);
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -112,6 +134,7 @@ export default function ProfilePage() {
         setBio(res.profile.bio || bio);
       }
       showNotification('Rider Profile & SOS info saved!');
+      profileService.getAchievements().then((ach) => setAchievements(ach)).catch(() => { /* ignore */ });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to update profile. Please try again.';
       showNotification(`${message}`);
@@ -169,6 +192,7 @@ export default function ProfilePage() {
               <p style={styles.heroSubtitle}>
                 {user?.email} {city ? `• ${city}` : ''}
               </p>
+              <AchievementsShowcase data={achievements} variant="strip" />
             </div>
           </div>
 
@@ -182,6 +206,20 @@ export default function ProfilePage() {
               <span>View SOS Rider Card</span>
             </button>
           </div>
+        </div>
+
+        {/* Achievements & Badges Showcase */}
+        <div style={{ marginBottom: 24 }}>
+          <h2 style={{ fontSize: 18, fontWeight: 900, color: 'var(--text-primary)', margin: '0 0 12px' }}>
+            🏅 Achievements & Profile Badges
+          </h2>
+          <AchievementsShowcase
+            data={achievements}
+            loading={loading}
+            variant="full"
+            onToggleFeatured={handleToggleFeatured}
+            togglingId={togglingBadgeId}
+          />
         </div>
 
         {/* Form Container */}

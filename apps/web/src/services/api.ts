@@ -381,6 +381,46 @@ export interface RiderProfile {
   updatedAt?: string;
 }
 
+export type AchievementTier = 'bronze' | 'silver' | 'gold' | 'platinum';
+
+export interface AchievementItem {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  tier: AchievementTier;
+  xp: number;
+  target: number;
+  unit: string;
+  progress: number;
+  unlocked: boolean;
+  unlockedAt: string | null;
+  featured: boolean;
+}
+
+export interface AchievementsResponse {
+  achievements: AchievementItem[];
+  summary: {
+    unlockedCount: number;
+    totalCount: number;
+    totalXp: number;
+    maxXp: number;
+    completionPercent: number;
+    level: number;
+    featuredIds: string[];
+  };
+  stats: {
+    tripsCreated: number;
+    ridesJoined: number;
+    ridesLed: number;
+    ridesCompleted: number;
+    maxConvoySize: number;
+    totalDistanceKm: number;
+    messagesSent: number;
+    sosCardComplete: boolean;
+  };
+}
+
 export const profileService = {
   getProfile: async (): Promise<{ profile: RiderProfile }> => {
     const response = await api.get('/api/profile');
@@ -393,6 +433,15 @@ export const profileService = {
   getRiderCard: async (userId?: string): Promise<{ card: RiderProfile }> => {
     const url = userId ? `/api/profile/card/${userId}` : '/api/profile/card';
     const response = await api.get(url);
+    return response.data.data;
+  },
+  getAchievements: async (userId?: string): Promise<AchievementsResponse> => {
+    const url = userId ? `/api/profile/achievements/${userId}` : '/api/profile/achievements';
+    const response = await api.get(url);
+    return response.data.data;
+  },
+  toggleFeaturedBadge: async (achievementId: string): Promise<{ featuredIds: string[] }> => {
+    const response = await api.put('/api/profile/achievements/featured', { achievementId });
     return response.data.data;
   },
 };
