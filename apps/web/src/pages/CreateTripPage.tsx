@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { tripService } from '../services/api';
+import { triggerAchievementCheck } from '../utils/achievementSound';
 import { getPosition, GeoError, GEO_MESSAGES } from '../utils/geolocate';
 import Stepper from '../components/Stepper';
 import PlaceInput from '../components/PlaceInput';
@@ -126,6 +127,7 @@ export default function CreateTripPage() {
         ...(mode === 'direct' ? { trip_type: 'one_way' } : {}),
         days: mode === 'direct' ? 1 : Number(form.days) || 1,
       });
+      triggerAchievementCheck();
       navigate(`/trips/${result.trip.id}`);
     } catch (err: unknown) {
       const axiosErr = err as {

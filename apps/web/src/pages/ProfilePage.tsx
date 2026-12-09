@@ -6,6 +6,7 @@ import { profileService, RiderProfile, AchievementsResponse } from '../services/
 import Navbar from '../components/Navbar';
 import Icon from '../components/Icon';
 import AchievementsShowcase from '../components/AchievementsShowcase';
+import { triggerAchievementCheck } from '../utils/achievementSound';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 const RIDING_STYLES = [
@@ -134,6 +135,7 @@ export default function ProfilePage() {
         setBio(res.profile.bio || bio);
       }
       showNotification('Rider Profile & SOS info saved!');
+      triggerAchievementCheck();
       profileService.getAchievements().then((ach) => setAchievements(ach)).catch(() => { /* ignore */ });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to update profile. Please try again.';

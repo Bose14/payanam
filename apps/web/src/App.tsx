@@ -10,6 +10,7 @@ import { getResumeRide, clearResumeRide } from './utils/rideResume';
 import { rideService } from './services/api';
 import ProtectedRoute from './components/ProtectedRoute';
 import AppShell from './components/shell/AppShell';
+import AchievementNotifier from './components/AchievementUnlockToast';
 
 // Each screen is loaded when it is first opened, so the first page does not carry the ride screen's code.
 const CreateTripPage = lazy(() => import('./pages/CreateTripPage'));
@@ -62,6 +63,7 @@ function App() {
       <ThemeProvider>
         <AuthProvider>
           <PushSync />
+          <AchievementNotifier />
           <Suspense fallback={<div className="pz-loading" role="status" aria-label="Loading" style={{ minHeight: '60vh', display: 'grid', placeItems: 'center', color: 'var(--pz-muted, #888)' }}>Loading…</div>}>
           <Routes>
             <Route path="/" element={<Home />} />
