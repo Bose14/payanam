@@ -1,4 +1,5 @@
-import { nearestOnPath, UA, type LatLng, type RoutePath } from './route.service';
+import { nearestOnPath, type LatLng, type RoutePath } from './route.service';
+import { runOverpass, type OverpassElement } from './overpass.service';
 
 /**
  * Real places that lie ON the road route, read from OpenStreetMap (Overpass).
@@ -10,7 +11,9 @@ import { nearestOnPath, UA, type LatLng, type RoutePath } from './route.service'
 
 export type PoiKind =
   | 'waterfall' | 'viewpoint' | 'attraction' | 'fort' | 'temple' | 'peak' | 'beach' | 'lake'
-  | 'restaurant' | 'cafe' | 'fuel' | 'hotel';
+  | 'restaurant' | 'cafe' | 'fuel' | 'hotel'
+  // Local shops and services. Only returned for the "add a stop" list, not for the AI itinerary.
+  | 'tea' | 'fastfood' | 'sweets' | 'shop' | 'medical' | 'atm' | 'repair' | 'restroom' | 'ev' | 'camp';
 
 type PoiStopType = 'fuel_stop' | 'stay' | 'attraction' | 'meal' | 'rest';
 
@@ -29,15 +32,6 @@ export interface RoutePoi {
   score: number;
 }
 
-interface OverpassElement {
-  type: 'node' | 'way' | 'relation';
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  tags?: Record<string, string>;
-}
-
 const KIND_INFO: Record<PoiKind, { type: PoiStopType; base: number; maxOffKm: number }> = {
   waterfall: { type: 'attraction', base: 10, maxOffKm: 10 },
   viewpoint: { type: 'attraction', base: 9, maxOffKm: 8 },
@@ -51,12 +45,30 @@ const KIND_INFO: Record<PoiKind, { type: PoiStopType; base: number; maxOffKm: nu
   cafe: { type: 'rest', base: 4, maxOffKm: 2.5 },
   fuel: { type: 'fuel_stop', base: 3, maxOffKm: 2 },
   hotel: { type: 'stay', base: 4, maxOffKm: 3 },
+  tea: { type: 'rest', base: 4, maxOffKm: 2 },
+  fastfood: { type: 'meal', base: 3, maxOffKm: 2 },
+  sweets: { type: 'rest', base: 3, maxOffKm: 2 },
+  shop: { type: 'rest', base: 2, maxOffKm: 1.5 },
+  medical: { type: 'rest', base: 3, maxOffKm: 3 },
+  atm: { type: 'rest', base: 2, maxOffKm: 1.5 },
+  repair: { type: 'rest', base: 3, maxOffKm: 2.5 },
+  restroom: { type: 'rest', base: 2, maxOffKm: 1.5 },
+  ev: { type: 'fuel_stop', base: 2, maxOffKm: 2 },
+  camp: { type: 'stay', base: 5, maxOffKm: 6 },
 };
+
+/** The kinds the AI itinerary and the first version of this list used. */
+const CORE_KINDS = new Set<PoiKind>(['waterfall', 'viewpoint', 'attraction', 'fort', 'temple', 'peak', 'beach', 'lake', 'restaurant', 'cafe', 'fuel', 'hotel']);
+
+/** Kinds that are useful even when nobody has typed their name into the map. */
+const UNNAMED_OK = new Set<PoiKind>(['atm', 'restroom', 'ev']);
 
 export const KIND_LABEL: Record<PoiKind, string> = {
   waterfall: 'Waterfall', viewpoint: 'Viewpoint', attraction: 'Attraction', fort: 'Fort / heritage',
   temple: 'Temple', peak: 'Peak', beach: 'Beach', lake: 'Lake', restaurant: 'Restaurant',
   cafe: 'Cafe / tea', fuel: 'Fuel station', hotel: 'Stay',
+  tea: 'Tea stall', fastfood: 'Fast food', sweets: 'Bakery / sweets', shop: 'Shop / store', medical: 'Pharmacy / hospital',
+  atm: 'ATM / bank', repair: 'Bike repair / garage', restroom: 'Restroom / water', ev: 'EV charging', camp: 'Camping',
 };
 
 function classify(t: Record<string, string>): PoiKind | null {
@@ -68,8 +80,18 @@ function classify(t: Record<string, string>): PoiKind | null {
   if (t.historic && ['fort', 'castle', 'monument', 'ruins', 'palace'].includes(t.historic)) return 'fort';
   if (t.amenity === 'place_of_worship' && (t.wikidata || t.wikipedia)) return 'temple';
   if (t.tourism && ['attraction', 'museum', 'zoo', 'theme_park', 'artwork'].includes(t.tourism)) return 'attraction';
+  if (t.shop === 'tea' || (t.amenity === 'cafe' && (t.cuisine === 'tea' || /\b(tea|chai|tiffin)\b/i.test(t.name ?? '')))) return 'tea';
   if (t.amenity === 'restaurant') return 'restaurant';
   if (t.amenity === 'cafe') return 'cafe';
+  if (t.amenity === 'fast_food' || t.amenity === 'food_court') return 'fastfood';
+  if (t.shop && ['bakery', 'pastry', 'confectionery', 'sweets'].includes(t.shop) || t.amenity === 'ice_cream') return 'sweets';
+  if (t.shop && ['convenience', 'supermarket', 'general', 'greengrocer', 'department_store', 'mall'].includes(t.shop)) return 'shop';
+  if (t.amenity && ['pharmacy', 'hospital', 'clinic', 'doctors'].includes(t.amenity)) return 'medical';
+  if (t.amenity === 'atm' || t.amenity === 'bank') return 'atm';
+  if (t.shop && ['motorcycle_repair', 'motorcycle', 'car_repair', 'tyres'].includes(t.shop)) return 'repair';
+  if (t.amenity === 'toilets' || t.amenity === 'drinking_water') return 'restroom';
+  if (t.amenity === 'charging_station') return 'ev';
+  if (t.tourism === 'camp_site' || t.tourism === 'caravan_site') return 'camp';
   if (t.amenity === 'fuel') return 'fuel';
   if (t.tourism && ['hotel', 'guest_house', 'resort', 'motel', 'hostel'].includes(t.tourism)) return 'hotel';
   return null;
@@ -87,7 +109,7 @@ function scoreOf(kind: PoiKind, tags: Record<string, string>, offKm: number): nu
 }
 
 /** Corridor query for one stretch of the road. Scenic places may be a little off the road, services may not. */
-function buildQuery(points: LatLng[]): string {
+function buildQuery(points: LatLng[], full: boolean): string {
   const coords = points.map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join(',');
   const scenic = `(around:9000,${coords})`;
   const service = `(around:2500,${coords})`;
@@ -100,46 +122,13 @@ function buildQuery(points: LatLng[]): string {
   nwr["natural"~"^(peak|beach)$"]["name"]${scenic};
   nwr["amenity"="place_of_worship"]["name"]["wikidata"]${scenic};
   nwr["amenity"~"^(restaurant|cafe|fuel)$"]["name"]${service};
-  nwr["tourism"~"^(hotel|guest_house|resort)$"]["name"]${service};
+  nwr["tourism"~"^(hotel|guest_house|resort)$"]["name"]${service};${full ? `
+  nwr["shop"~"^(tea|bakery|pastry|confectionery|sweets|convenience|supermarket|general|greengrocer|department_store|motorcycle_repair|motorcycle|car_repair|tyres)$"]["name"]${service};
+  nwr["amenity"~"^(fast_food|food_court|ice_cream|pharmacy|hospital|clinic|doctors|bank|charging_station)$"]["name"]${service};
+  nwr["amenity"~"^(atm|toilets|drinking_water|charging_station)$"]${service};
+  nwr["tourism"~"^(camp_site|caravan_site)$"]["name"]${scenic};` : ''}
 );
-out center tags 500;`;
-}
-
-const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-
-async function askOverpass(url: string, query: string): Promise<OverpassElement[]> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', 'User-Agent': UA },
-    body: `data=${encodeURIComponent(query)}`,
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) throw new Error(`${res.status}`);
-  const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
-  // Overpass answers 200 with an empty list and a remark when it ran out of time or memory.
-  if (!json.elements?.length && json.remark) throw new Error(json.remark.slice(0, 80));
-  return json.elements ?? [];
-}
-
-/** Asks every mirror at once and takes the first answer: any one of them being down costs nothing. */
-async function runOverpass(query: string): Promise<OverpassElement[] | null> {
-  const reasons: string[] = [];
-  const first = await new Promise<OverpassElement[] | null>((resolve) => {
-    let pending = ENDPOINTS.length;
-    for (const u of ENDPOINTS) {
-      askOverpass(u, query).then(resolve, (e: Error) => {
-        reasons.push(`${new URL(u).host}: ${e.message}`);
-        if (--pending === 0) resolve(null);
-      });
-    }
-  });
-  if (!first) console.warn(`[routePlaces] every Overpass mirror failed: ${reasons.join('; ')}`);
-  return first;
+out center tags ${full ? 1500 : 500};`;
 }
 
 /** Splits the road into stretches of about `chunkKm` and samples a point every `stepKm`. */
@@ -166,6 +155,8 @@ function corridors(path: RoutePath, chunkKm = 60, stepKm = 6): LatLng[][] {
 }
 
 const cache = new Map<string, { at: number; pois: RoutePoi[] }>();
+
+export type PoiScope = 'core' | 'all';
 const CACHE_MS = 30 * 60 * 1000;
 
 function routeKey(path: RoutePath): string {
@@ -179,16 +170,18 @@ function routeKey(path: RoutePath): string {
  * Named places along the route, in route order. Never throws: when Overpass is unreachable the
  * list is empty and callers fall back to what they did before.
  */
-export async function poisAlongRoute(path: RoutePath, opts: { maxPerKind?: number } = {}): Promise<RoutePoi[]> {
-  const key = routeKey(path);
+export async function poisAlongRoute(path: RoutePath, opts: { maxPerKind?: number; scope?: PoiScope } = {}): Promise<RoutePoi[]> {
+  const full = opts.scope === 'all';
+  const key = `${routeKey(path)}|${full ? 'all' : 'core'}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pois;
 
-  const stretches = corridors(path).slice(0, 24);
+  // The fuller query returns many more places, so each stretch of road is shorter to stay under Overpass limits.
+  const stretches = corridors(path, full ? 40 : 60).slice(0, full ? 32 : 24);
   const results: Array<OverpassElement[] | null> = [];
   // Overpass is a shared service: a few at a time.
   for (let i = 0; i < stretches.length; i += 4) {
-    results.push(...(await Promise.all(stretches.slice(i, i + 4).map((s) => runOverpass(buildQuery(s))))));
+    results.push(...(await Promise.all(stretches.slice(i, i + 4).map((s) => runOverpass(buildQuery(s, full))))));
   }
   if (results.every((r) => r === null)) return [];
 
@@ -196,14 +189,23 @@ export async function poisAlongRoute(path: RoutePath, opts: { maxPerKind?: numbe
   const pois: RoutePoi[] = [];
   for (const el of results.flat()) {
     if (!el?.tags) continue;
-    const kind = classify(el.tags);
+    let kind = classify(el.tags);
     if (!kind) continue;
-    const name = (el.tags['name:en'] || el.tags.name || '').trim();
+    if (!full) {
+      // The AI itinerary keeps its original kinds. A tea shop counted as a cafe there, as before.
+      if (kind === 'tea' && el.tags.amenity === 'cafe') kind = 'cafe';
+      if (!CORE_KINDS.has(kind)) continue;
+    }
+    let name = (el.tags['name:en'] || el.tags.name || '').trim();
+    if (name.length < 2 && UNNAMED_OK.has(kind)) name = KIND_LABEL[kind];
     if (name.length < 2) continue;
     const lat = el.lat ?? el.center?.lat;
     const lng = el.lon ?? el.center?.lon;
     if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-    const dedupe = `${kind}:${name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+    // Unnamed ATMs and restrooms are different places: tell them apart by position instead of name.
+    const dedupe = UNNAMED_OK.has(kind) && name === KIND_LABEL[kind]
+      ? `${kind}:${el.type}${el.id}`
+      : `${kind}:${name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
     if (seen.has(dedupe)) continue;
 
     const near = nearestOnPath(path, { lat, lng });
@@ -224,7 +226,7 @@ export async function poisAlongRoute(path: RoutePath, opts: { maxPerKind?: numbe
   }
 
   // Cap noisy kinds so a long highway does not return a thousand fuel stations.
-  const cap = opts.maxPerKind ?? 60;
+  const cap = opts.maxPerKind ?? (full ? 80 : 60);
   const byKind = new Map<PoiKind, RoutePoi[]>();
   for (const p of pois) (byKind.get(p.kind) ?? byKind.set(p.kind, []).get(p.kind)!).push(p);
   const kept = [...byKind.values()].flatMap((list) => list.sort((a, b) => b.score - a.score).slice(0, cap));

@@ -34,12 +34,20 @@ const TYPES: Array<{ value: string; label: string; icon: string }> = [
 
 const looksLikeLink = (v: string) => /https?:\/\/|maps\.apple|goo\.gl|google\.[a-z]+\/maps/i.test(v);
 
-const FILTERS: Array<{ key: string; label: string; types: string[] }> = [
-  { key: 'all', label: 'All', types: [] },
-  { key: 'scenic', label: 'Scenic', types: ['attraction'] },
-  { key: 'food', label: 'Food', types: ['meal', 'rest'] },
-  { key: 'fuel', label: 'Fuel', types: ['fuel_stop'] },
-  { key: 'stay', label: 'Stay', types: ['stay'] },
+// Chips are by kind of place. A chip only shows when the road has at least one of that kind.
+const FILTERS: Array<{ key: string; label: string; kinds: string[] }> = [
+  { key: 'all', label: 'All', kinds: [] },
+  { key: 'scenic', label: 'Scenic', kinds: ['waterfall', 'viewpoint', 'attraction', 'fort', 'temple', 'peak', 'beach', 'lake'] },
+  { key: 'food', label: 'Food', kinds: ['restaurant', 'fastfood'] },
+  { key: 'tea', label: 'Tea / Cafe', kinds: ['tea', 'cafe'] },
+  { key: 'sweets', label: 'Bakery / Sweets', kinds: ['sweets'] },
+  { key: 'shop', label: 'Shops', kinds: ['shop'] },
+  { key: 'fuel', label: 'Fuel / EV', kinds: ['fuel', 'ev'] },
+  { key: 'repair', label: 'Bike repair', kinds: ['repair'] },
+  { key: 'medical', label: 'Medical', kinds: ['medical'] },
+  { key: 'atm', label: 'ATM', kinds: ['atm'] },
+  { key: 'rest', label: 'Restroom / Water', kinds: ['restroom'] },
+  { key: 'stay', label: 'Stay / Camp', kinds: ['hotel', 'camp'] },
 ];
 
 // One lookup per route for the whole visit, shared by every day's form.
@@ -64,9 +72,13 @@ export default function AddWaypointForm({ day, draft, onChange, onSubmit, onCanc
 
   const visible = useMemo(() => {
     const have = new Set((existing ?? []).map((n) => n.toLowerCase().split(',')[0].trim()));
-    const types = FILTERS.find((f) => f.key === filter)?.types ?? [];
-    return (onRoute ?? []).filter((p) => !have.has(p.name.toLowerCase()) && (types.length === 0 || types.includes(p.type)));
+    const kinds = FILTERS.find((f) => f.key === filter)?.kinds ?? [];
+    return (onRoute ?? []).filter((p) => !have.has(p.name.toLowerCase()) && (kinds.length === 0 || kinds.includes(p.kind)));
   }, [onRoute, existing, filter]);
+  const filters = useMemo(() => {
+    const present = new Set((onRoute ?? []).map((p) => p.kind));
+    return FILTERS.filter((f) => f.kinds.length === 0 || f.kinds.some((k) => present.has(k)));
+  }, [onRoute]);
   const [link, setLink] = useState('');
   const [resolving, setResolving] = useState(false);
   const [linkError, setLinkError] = useState('');
@@ -123,7 +135,7 @@ export default function AddWaypointForm({ day, draft, onChange, onSubmit, onCanc
           {onRoute !== null && (
             <>
               <div style={S.chips} role="tablist" aria-label="Filter places">
-                {FILTERS.map((f) => (
+                {filters.map((f) => (
                   <button key={f.key} type="button" role="tab" aria-selected={filter === f.key}
                     onClick={() => { setFilter(f.key); setShowAll(false); }}
                     style={{ ...S.chip, minHeight: 34, padding: '0 12px', ...(filter === f.key ? S.chipOn : null) }}>{f.label}</button>
@@ -223,7 +235,7 @@ export default function AddWaypointForm({ day, draft, onChange, onSubmit, onCanc
             value={draft.place}
             onChange={(v) => onChange({ ...draft, place: v, lat: undefined, lng: undefined })}
             onSelect={(loc) => onChange({ ...draft, place: loc.name, lat: loc.lat, lng: loc.lng })}
-            placeholder="Search a town or landmark"
+            placeholder="Search a town, landmark or shop"
             bias={route?.fromLat != null && route?.fromLng != null ? { lat: route.fromLat, lng: route.fromLng } : undefined}
           />
         </div>
