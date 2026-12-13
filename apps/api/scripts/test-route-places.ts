@@ -25,6 +25,14 @@ const elements = [
   el(10, 0.55, 0, { amenity: 'restaurant' }),                              // no name
   el(12, 0.48, 0.005, { name: 'Tea Point', amenity: 'cafe' }),
   el(11, 0.95, 0.01, { name: 'Munnar View Hotel', tourism: 'hotel' }),
+  // Local shops and services: only listed for the "add a stop" list, never given to the AI itinerary.
+  el(20, 0.20, 0.005, { name: 'Murugan Tea Stall', shop: 'tea' }),
+  el(21, 0.22, 0.005, { name: 'Annapoorna Sweets', shop: 'confectionery' }),
+  el(22, 0.25, 0.005, { amenity: 'atm' }),
+  el(23, 0.26, 0.005, { amenity: 'atm' }),
+  el(24, 0.35, 0.005, { name: 'City Medicals', amenity: 'pharmacy' }),
+  el(25, 0.36, 0.005, { name: 'Raja Bike Garage', shop: 'motorcycle_repair' }),
+  el(26, 0.38, 0.40, { name: 'Faraway Store', shop: 'convenience' }),
 ];
 let aiIds: unknown = null;
 let osrm: unknown[] = [];
@@ -88,6 +96,18 @@ const realSetTimeout = globalThis.setTimeout;
   assert(!names.includes('Roadside Restaurant'), 'restaurant 5 km off is not on the route');
   assert(pois.every((p, i) => i === 0 || pois[i - 1].km <= p.km), 'sorted by position along the road');
   assert(pois.length === 9, 'count ' + pois.length);
+
+  // 2b. The fuller list adds local shops and services, nameless ATMs included, and still drops far ones.
+  const everything = await poisAlongRoute(best!.path, { scope: 'all' });
+  const byName = new Map(everything.map((p) => [p.name, p.kind]));
+  assert.equal(byName.get('Murugan Tea Stall'), 'tea');
+  assert.equal(byName.get('Annapoorna Sweets'), 'sweets');
+  assert.equal(byName.get('City Medicals'), 'medical');
+  assert.equal(byName.get('Raja Bike Garage'), 'repair');
+  assert.equal(everything.filter((p) => p.kind === 'atm').length, 2, 'both unnamed ATMs kept');
+  assert(!byName.has('Faraway Store'), 'shop far from the road dropped');
+  assert(everything.length > pois.length, 'more places than the core list');
+  assert(!pois.some((p) => ['tea', 'sweets', 'medical', 'repair', 'atm'].includes(p.kind)), 'core list has no shop kinds');
 
   // 3. Itinerary with no AI: stops come only from those places, in order, and a stay ends each day.
   const plan = await generateItinerary('Salem', 'Munnar', 2, 'Bike', 'one_way', '');

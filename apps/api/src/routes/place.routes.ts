@@ -78,7 +78,7 @@ router.get('/along-route', limitRoute, async (req: Request, res: Response, next:
     if (!from || !to) throw new ValidationError('Set the start and the destination first');
     const best = await fetchBestRoute(from, to);
     if (!best) return sendSuccess(res, { route: null, places: [] });
-    const pois = await poisAlongRoute(best.path);
+    const pois = await poisAlongRoute(best.path, { scope: 'all' });
     sendSuccess(res, {
       route: { distanceKm: Math.round(best.distanceKm), durationMin: Math.round(best.durationMin) },
       places: pois.map((p) => ({ id: p.id, name: p.name, lat: p.lat, lng: p.lng, kind: p.kind, label: KIND_LABEL[p.kind], type: p.type, km: p.km, offKm: p.offKm })),
