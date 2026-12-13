@@ -8,6 +8,7 @@ import { suggestPlaces } from '../services/placeSearch.service';
 import { fetchBestRoute, type LatLng } from '../services/route.service';
 import { poisAlongRoute, KIND_LABEL } from '../services/routePlaces.service';
 import { geocodePlace } from '../services/ai.service';
+import { computeRouteOptions } from '../services/routeOptions.service';
 
 const coord = (v: unknown): number | null => {
   const n = typeof v === 'string' ? parseFloat(v) : NaN;
@@ -20,7 +21,22 @@ router.use(authMiddleware);
 const MINUTE = 60 * 1000;
 const limitSuggest = rateLimit({ name: 'SUGGEST', windowMs: MINUTE, max: 90 });
 const limitRoute = rateLimit({ name: 'ROUTE', windowMs: MINUTE, max: 12 });
+const limitRoutes = rateLimit({ name: 'ROUTES', windowMs: MINUTE, max: 30 });
 const limitLink = rateLimit({ name: 'LINK', windowMs: MINUTE, max: 20 });
+
+// POST /api/places/routes { points: [{ lat, lng }, ...] } -> { routes: [{ id, label, via, distanceKm, durationMin, extraMin, extraKm, coordinates, steps }] }
+router.post('/routes', limitRoutes, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const raw = req.body?.points;
+    if (!Array.isArray(raw) || raw.length < 2 || raw.length > 30) throw new ValidationError('Send between 2 and 30 points');
+    const points: LatLng[] = raw.map((p: { lat?: unknown; lng?: unknown }) => ({ lat: Number(p?.lat), lng: Number(p?.lng) }));
+    if (points.some((p) => !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180)) {
+      throw new ValidationError('Every point needs a latitude and longitude');
+    }
+    const routes = await computeRouteOptions(points);
+    sendSuccess(res, { routes: routes ?? [] });
+  } catch (e) { next(e); }
+});
 
 // POST /api/places/resolve-link { url } -> { place: { name, lat, lng, source } }
 router.post('/resolve-link', limitLink, async (req: Request, res: Response, next: NextFunction) => {

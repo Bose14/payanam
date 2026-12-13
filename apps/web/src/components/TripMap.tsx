@@ -1,7 +1,11 @@
+import { useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Icon from './Icon';
+import RouteLines from './RouteLines';
+import RouteOptionsBar from './RouteOptionsBar';
+import { useRouteOptions } from '../hooks/useRouteOptions';
 
 // Fix default marker icons
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,14 +22,18 @@ interface TripMapProps {
   stops: Stop[];
   fromPlace?: string;
   toPlace?: string;
+  /** Remembers which road the rider chose for this trip. */
+  tripId?: string;
 }
 
 const TYPE_COLORS: Record<string, string> = {
   fuel_stop: '#f59e0b', stay: '#3b82f6', attraction: '#10b981', meal: '#f97316', rest: '#8b5cf6',
 };
 
-export default function TripMap({ stops, fromPlace, toPlace }: TripMapProps) {
-  const validStops = stops.filter((s) => s.lat && s.lng);
+export default function TripMap({ stops, fromPlace, toPlace, tripId }: TripMapProps) {
+  const validStops = useMemo(() => stops.filter((s) => s.lat && s.lng), [stops]);
+  const points = useMemo(() => validStops.map((s) => ({ lat: s.lat as number, lng: s.lng as number })), [validStops]);
+  const { options, selected, select, loading, failed, retry } = useRouteOptions(points.length >= 2 ? points : null, tripId ?? 'trip-map');
 
   if (validStops.length === 0) {
     const mapsQuery = fromPlace && toPlace
@@ -60,9 +68,18 @@ export default function TripMap({ stops, fromPlace, toPlace }: TripMapProps) {
   const positions: [number, number][] = validStops.map((s) => [s.lat as number, s.lng as number]);
 
   return (
+    <div>
+      {points.length >= 2 && (
+        <div style={{ padding: '10px 12px' }}>
+          <RouteOptionsBar options={options} selectedId={selected?.id ?? 'fastest'} onSelect={select} loading={loading} failed={failed} onRetry={retry} />
+        </div>
+      )}
     <MapContainer center={center} zoom={7} style={{ height: 380, borderRadius: 12, zIndex: 0 }}>
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" />
-      <Polyline positions={positions} color="#3b82f6" weight={3} dashArray="6,4" />
+      {/* Real roads when they are loaded; the straight dotted line until then, or if there is none. */}
+      {options.length > 0
+        ? <RouteLines fit options={options} selectedId={selected?.id ?? 'fastest'} onSelect={select} />
+        : <Polyline positions={positions} color="#3b82f6" weight={3} dashArray="6,4" />}
       {validStops.map((stop, i) => {
         const color = TYPE_COLORS[stop.item_type ?? 'rest'] ?? '#6b7280';
         const icon = L.divIcon({
@@ -78,5 +95,6 @@ export default function TripMap({ stops, fromPlace, toPlace }: TripMapProps) {
         );
       })}
     </MapContainer>
+    </div>
   );
 }

@@ -274,7 +274,21 @@ export interface RoutePlace {
 }
 export interface AlongRoute { route: { distanceKm: number; durationMin: number } | null; places: RoutePlace[] }
 
+export interface RouteStepDto { type: string; modifier?: string; name: string; distance: number; duration: number }
+/** One way to get there: the quickest, the shortest or another road. */
+export interface RouteOption {
+  id: string; label: string; via: string;
+  distanceKm: number; durationMin: number; extraMin: number; extraKm: number;
+  coordinates: Array<[number, number]>; steps: RouteStepDto[];
+}
+
 export const placeService = {
+  /** Fastest, shortest and other roads through the given points, in order (like Google Maps). */
+  routes: async (points: Array<{ lat: number; lng: number }>): Promise<RouteOption[]> => {
+    const response = await api.post('/api/places/routes', { points }, { timeout: 60000 });
+    return response.data.data.routes ?? [];
+  },
+
   /** Search-as-you-type: many results, biased toward `near` when given. */
   suggest: async (q: string, near?: { lat: number; lng: number }, signal?: AbortSignal): Promise<PlaceSuggestion[]> => {
     const response = await api.get('/api/places/suggest', { params: { q, lat: near?.lat, lng: near?.lng }, signal });
