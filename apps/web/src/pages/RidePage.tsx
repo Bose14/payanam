@@ -5,7 +5,9 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { rideService, tripService, chatService } from '../services/api';
+import { rideService, tripService, chatService, placeService, type RouteOption } from '../services/api';
+import RouteLines from '../components/RouteLines';
+import RouteOptionsBar from '../components/RouteOptionsBar';
 import { triggerAchievementCheck } from '../utils/achievementSound';
 import { useAuth } from '../context/AuthContext';
 import NavigationAppModal from '../components/NavigationAppModal';
@@ -468,6 +470,9 @@ export default function RidePage() {
   const osrmRouteRef = useRef<[number, number][]>([]);
   const refreshRouteRef = useRef<(() => void) | null>(null);
   const lastRouteFetchRef = useRef(0);
+  // Every road found for this ride (fastest, shortest, others) and which one the rider chose.
+  const [routeOptions, setRouteOptions] = useState<RouteOption[]>([]);
+  const [routeChoice, setRouteChoice] = useState<string>('fastest');
 
   // Feature C: Route Deviation Tracker State
   const [deviationTrackers, setDeviationTrackers] = useState<Record<string, RiderDeviationTracker>>({});
@@ -588,12 +593,23 @@ export default function RidePage() {
       ];
       if (waypoints.length < 2) return;
 
-      const { route, steps } = await fetchOsrmRoute(waypoints);
-      osrmRouteRef.current = route;
       lastRouteFetchRef.current = Date.now();
+      routeFetchedRef.current = true;
+      const options = await placeService.routes(waypoints.map(([lat, lng]) => ({ lat, lng }))).catch(() => [] as RouteOption[]);
+      if (options.length > 0) {
+        // The rider's earlier pick for this trip is kept, as long as that road still exists.
+        let pref: string | null = null;
+        try { pref = localStorage.getItem(`pz-route-pref:${trips.id ?? session.trip_id}`); } catch { /* ignore */ }
+        setRouteChoice((cur) => (options.some((o) => o.id === cur) ? cur : (pref && options.some((o) => o.id === pref) ? pref : 'fastest')));
+        setRouteOptions(options);
+        return;
+      }
+      // The server could not route: draw and navigate with a direct request, as before.
+      const { route, steps } = await fetchOsrmRoute(waypoints);
+      setRouteOptions([]);
+      osrmRouteRef.current = route;
       setOsrmRoute(route);
       setNavSteps(steps);
-      routeFetchedRef.current = true;
     };
 
     // Fetched when the ride opens and when the plan changes. After that only when the rider leaves
@@ -601,6 +617,20 @@ export default function RidePage() {
     refreshRouteRef.current = () => { void buildRoute(); };
     void buildRoute();
     return () => { refreshRouteRef.current = null; };
+  }, [session]);
+
+  // The road being followed: the chosen option's line and turn list.
+  useEffect(() => {
+    if (routeOptions.length === 0) return;
+    const o = routeOptions.find((x) => x.id === routeChoice) ?? routeOptions[0];
+    osrmRouteRef.current = o.coordinates;
+    setOsrmRoute(o.coordinates);
+    setNavSteps(o.steps.map((st) => ({ instruction: formatManeuver({ type: st.type, modifier: st.modifier }, st.name), distance: st.distance, duration: st.duration })));
+  }, [routeOptions, routeChoice]);
+
+  const chooseRoute = useCallback((id: string) => {
+    setRouteChoice(id);
+    try { localStorage.setItem(`pz-route-pref:${session?.trips?.id ?? session?.trip_id}`, id); } catch { /* ignore */ }
   }, [session]);
 
   // Wake Lock + background visibility tracking
@@ -2807,6 +2837,15 @@ export default function RidePage() {
           
                 </div>
           
+          {/* Road choices (fastest, shortest, others), under the top controls */}
+          {routeOptions.length > 1 && !ended && (
+            <div style={{ position: 'absolute', top: 56, left: 10, right: 10, zIndex: 999, pointerEvents: 'none' }}>
+              <div style={{ pointerEvents: 'auto' }}>
+                <RouteOptionsBar compact options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} />
+              </div>
+            </div>
+          )}
+
           {/* Map Top Control Bar */}
           <div style={{
             position: 'absolute',
@@ -2956,7 +2995,10 @@ export default function RidePage() {
               <MapFollow lat={myLat} lng={myLng} following={following} focusTarget={focusTarget} onDrag={() => { setFollowing(false); setFocusTarget(null); }} />
             )}
             {/* Road-following route (OSRM): Amber dashed route line matching mockup */}
-            {(osrmRoute.length > 1 ? osrmRoute : routeCoords).length > 1 && (
+            {routeOptions.length > 0 && (
+              <RouteLines options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} color="#f0c23a" />
+            )}
+            {routeOptions.length === 0 && (osrmRoute.length > 1 ? osrmRoute : routeCoords).length > 1 && (
               <Polyline positions={osrmRoute.length > 1 ? osrmRoute : routeCoords} color="var(--pz-accent)" weight={5} dashArray="8, 8" opacity={0.95} />
             )}
 
@@ -3728,6 +3770,12 @@ export default function RidePage() {
               <span>Open in Navigation App (Google / Apple / Waze)</span>
             </button>
           </div>
+
+          {routeOptions.length > 1 && (
+            <div style={{ marginBottom: 12 }}>
+              <RouteOptionsBar options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} />
+            </div>
+          )}
 
           {/* Route summary bar */}
           {navSteps.length > 0 && (() => {

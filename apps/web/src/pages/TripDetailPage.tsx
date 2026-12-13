@@ -904,6 +904,7 @@ export default function TripDetailPage() {
               stops={stops}
               fromPlace={trip.from_place}
               toPlace={trip.to_place}
+              tripId={trip.id}
             />
           </div>
         </div>
