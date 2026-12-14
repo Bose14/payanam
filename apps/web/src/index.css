@@ -709,3 +709,5 @@ html, body {
 }
 
 @keyframes pz-spin { to { transform: rotate(360deg); } }
+
+@keyframes pzGlancePulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.7); } 100% { box-shadow: 0 0 0 12px rgba(239,68,68,0); } }
