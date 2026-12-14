@@ -8,6 +8,9 @@ import { supabase } from '../lib/supabase';
 import { rideService, tripService, chatService, placeService, type RouteOption } from '../services/api';
 import RouteLines from '../components/RouteLines';
 import RouteOptionsBar from '../components/RouteOptionsBar';
+import GroupGlance from '../components/GroupGlance';
+import { computeGlance, type GlanceRider } from '../utils/groupGlance';
+import { useGlanceRules } from '../hooks/useGlanceRules';
 import { triggerAchievementCheck } from '../utils/achievementSound';
 import { useAuth } from '../context/AuthContext';
 import NavigationAppModal from '../components/NavigationAppModal';
@@ -52,8 +55,8 @@ import { CAPTAIN_ALERT_VIBRATION_PATTERN, CAPTAIN_SENT_VIBRATION_PATTERN } from 
 import { parseLocationFromMessage, isStopConfirmedInItinerary, formatLocationShareMessage } from '../utils/tripChatItinerary';
 import { getCachedNearbyServices, makeServicePinIcon } from '../utils/nearbyServices';
 import TrackingPausedBanner from '../components/TrackingPausedBanner';
-import { PictureInPictureHud } from '../components/PictureInPictureHud';
-import type { PipRiderData } from '../components/PictureInPictureHud';
+import GlancePip from '../components/GlancePip';
+import type { PipState } from '../utils/glancePipDraw';
 import { ScreenTouchLockOverlay } from '../components/ScreenTouchLockOverlay';
 import { backgroundTrackingEngine } from '../utils/backgroundTracking';
 import type { RiderDeviationTracker, OffRouteAlert } from '../utils/routeDeviation';
@@ -1215,9 +1218,10 @@ export default function RidePage() {
     } finally { setSending(false); }
   }, [chatInput, sessionId, userName, user?.id]);
 
-  const sendSOS = useCallback(async () => {
+  const sendSOS = useCallback(async (alreadyConfirmed = false) => {
     if (!sessionId) return;
-    if (!window.confirm('Send SOS alert to all riders?')) return;
+    // The group status panel asks for a second tap itself; the old button asks with a dialog.
+    if (alreadyConfirmed !== true && !window.confirm('Send SOS alert to all riders?')) return;
     const result = await rideService.sendMessage(sessionId, { message: 'SOS! I need help! Check on me immediately.', messageType: 'sos', userName });
     const msg = result?.message ?? { id: Date.now().toString(), user_id: user?.id, user_name: userName, message: 'SOS! I need help!', message_type: 'sos', created_at: new Date().toISOString() };
     channelRef.current?.send({ type: 'broadcast', event: 'message', payload: msg });
@@ -1852,6 +1856,19 @@ export default function RidePage() {
       }));
   }, [ridersWithFreshness]);
 
+  // The one-line group status (quiet unless something is wrong) and the rules for it.
+  const { rules: glanceRules, update: updateGlanceRules } = useGlanceRules();
+  const glance = useMemo(() => {
+    const list: GlanceRider[] = ridersWithFreshness.map((r) => ({
+      userId: r.userId, name: r.userName, isMe: r.isMe, isCaptain: r.isCaptain,
+      alongM: r.routeStatus?.distanceAlongMeters ?? null,
+      offline: r.freshness.isStale || r.freshness.isUnknown,
+      ageLabel: r.freshness.ageLabel,
+      quickStatus: r.quickStatus,
+    }));
+    return computeGlance(list, { gapM: glanceRules.gapKm * 1000 });
+  }, [ridersWithFreshness, glanceRules.gapKm]);
+
   const stopsForProgressStrip: RouteMilestoneStop[] = useMemo(() => {
     if (!activeRoute || activeRoute.length < 2) return [];
     return itineraryStops.map((stop) => {
@@ -1923,56 +1940,16 @@ export default function RidePage() {
   }, [myLat, myLng, activeRoute, totalRouteDist]);
 
   // 60 FPS Picture-in-Picture Telemetry Dataset with Fellow Riders Relative Positions (Ahead / Behind)
-  const pipRiders: PipRiderData[] = useMemo(() => {
-    const myDistM = myRouteProgressMeters ?? 0;
-
-    return ridersWithFreshness.map((r) => {
-      const isMe = r.isMe || r.userId === user?.id;
-      const progressInfo = ridersForProgressStrip.find((rp) => rp.userId === r.userId);
-      const directDistM = r.lat && r.lng && myLat && myLng ? haversineKm(myLat, myLng, r.lat, r.lng) * 1000 : 0;
-
-      let relativePosition: 'ahead' | 'behind' | 'you' = 'you';
-      let relativeDistanceMeters = 0;
-
-      if (!isMe) {
-        if (myRouteProgressMeters != null && progressInfo?.distanceAlongMeters != null) {
-          const delta = progressInfo.distanceAlongMeters - myDistM;
-          if (delta > 15) {
-            relativePosition = 'ahead';
-            relativeDistanceMeters = Math.round(delta);
-          } else if (delta < -15) {
-            relativePosition = 'behind';
-            relativeDistanceMeters = Math.round(Math.abs(delta));
-          } else {
-            relativePosition = 'ahead';
-            relativeDistanceMeters = Math.max(1, Math.round(directDistM));
-          }
-        } else {
-          const myProg = ridersForProgressStrip.find((rp) => rp.isMe)?.progressPercent ?? 50;
-          const riderProg = progressInfo?.progressPercent ?? 50;
-          relativePosition = riderProg >= myProg ? 'ahead' : 'behind';
-          relativeDistanceMeters = Math.max(1, Math.round(directDistM));
-        }
-      }
-
-      return {
-        userId: r.userId,
-        userName: r.userName,
-        speedKmh: r.speedKmh,
-        isCaptain: r.isCaptain,
-        isMe,
-        isLive: r.freshness.isLive,
-        isStale: r.freshness.isStale || r.freshness.isUnknown,
-        staleAgeLabel: r.freshness.ageLabel,
-        quickStatus: r.quickStatus,
-        distanceKm: r.lat && r.lng && myLat && myLng ? haversineKm(myLat, myLng, r.lat, r.lng) : undefined,
-        progressPercent: progressInfo?.progressPercent ?? 30,
-        distanceAlongMeters: progressInfo?.distanceAlongMeters,
-        relativePosition,
-        relativeDistanceMeters,
-      };
-    });
-  }, [ridersWithFreshness, myLat, myLng, user?.id, myRouteProgressMeters, ridersForProgressStrip]);
+  // What the floating window shows. `at` moves only when the data does, so the window can show how fresh it is.
+  const pipState: PipState = useMemo(() => ({
+    level: glance.level,
+    headline: glance.headline,
+    detail: glance.detail,
+    riders: ridersWithFreshness.map((r) => ({ name: r.userName, color: r.color, offline: r.freshness.isStale || r.freshness.isUnknown, isMe: r.isMe })),
+    next: pinnedStop ? `${pinnedStop.name}${distToPinnedStop != null ? ` · ${distToPinnedStop < 1 ? `${Math.round(distToPinnedStop * 1000)} m` : `${distToPinnedStop.toFixed(1)} km`}` : ''}` : null,
+    title: session?.trips?.title ?? 'Payanam ride',
+    at: Date.now(),
+  }), [glance, ridersWithFreshness, pinnedStop, distToPinnedStop, session?.trips?.title]);
 
   // Format riders for StopDetailSheet (Feature J arrival status)
   const ridersForStopDetail = useMemo(() => {
@@ -2380,7 +2357,7 @@ export default function RidePage() {
           {/* Discreet Emergency SOS */}
           <button
             type="button"
-            onClick={sendSOS}
+            onClick={() => void sendSOS()}
             style={{
               height: 34,
               padding: '0 10px',
@@ -2838,8 +2815,15 @@ export default function RidePage() {
                 </div>
           
           {/* Road choices (fastest, shortest, others), under the top controls */}
+          {!ended && (
+            <div style={{ position: 'absolute', top: 56, left: 10, right: 10, zIndex: 1001, pointerEvents: 'none' }}>
+              <div style={{ pointerEvents: 'auto', display: 'inline-block', width: '100%', maxWidth: 360 }}>
+                <GroupGlance glance={glance} rules={glanceRules} onRules={updateGlanceRules} onQuick={(label) => void pickStatus(label)} onSOS={() => void sendSOS(true)} />
+              </div>
+            </div>
+          )}
           {routeOptions.length > 1 && !ended && (
-            <div style={{ position: 'absolute', top: 56, left: 10, right: 10, zIndex: 999, pointerEvents: 'none' }}>
+            <div style={{ position: 'absolute', top: glance.level === 'ok' ? 108 : 108, left: 10, right: 10, zIndex: 999, pointerEvents: 'none' }}>
               <div style={{ pointerEvents: 'auto' }}>
                 <RouteOptionsBar compact options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} />
               </div>
@@ -2895,26 +2879,8 @@ export default function RidePage() {
                 <Icon name="wrench" />
               </button>
 
-              {/* 60 FPS Vertical Picture-in-Picture Convoy Floating HUD */}
-              <PictureInPictureHud
-                pinnedStop={pinnedStop}
-                distToPinnedStop={distToPinnedStop}
-                arrivedCount={arrivedCount}
-                totalRiders={ridersWithFreshness.length}
-                riders={pipRiders}
-                currentSpeedKmh={mySpeedKmh}
-                fuelRangeKm={fuelState ? rangeLeftKm(fuelState, myAlong) : null}
-                isOffRoute={Boolean(user?.id && deviationTrackers[user.id]?.isDeviated)}
-                offRouteMeters={user?.id ? (deviationTrackers[user.id]?.distanceMeters ?? null) : null}
-                sosActive={sosActive}
-                activeAnnouncement={activeAnnouncement ? { message: activeAnnouncement.message, urgency: activeAnnouncement.urgency, icon: activeAnnouncement.icon } : null}
-                tripTitle={session?.trips?.title}
-                onQuickStatus={pickStatus}
-                onFocusApp={() => {
-                  window.focus();
-                  setTab('map');
-                }}
-              />
+              {/* Floating window over other apps (a real window on desktop, a live picture on phones) */}
+              <GlancePip state={pipState} onQuick={(label) => void pickStatus(label)} onSOS={() => void sendSOS(true)} />
             </div>
 
             {/* Right controls */}
