@@ -17,6 +17,7 @@
     "@payanam/utils": "file:../../packages/utils",
     "@supabase/supabase-js": "^2.38.4",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.6",
@@ -33,7 +34,6 @@
     "zod": "^3.22.4"
   },
   "devDependencies": {
-    "@types/compression": "^1.8.1",
     "@typescript-eslint/eslint-plugin": "^6.13.0",
     "@typescript-eslint/parser": "^6.13.0",
     "eslint": "^8.54.0",
