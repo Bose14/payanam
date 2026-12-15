@@ -475,12 +475,6 @@ export default function RidePage() {
   const lastRouteFetchRef = useRef(0);
   // Every road found for this ride (fastest, shortest, others) and which one the rider chose.
   const [routeOptions, setRouteOptions] = useState<RouteOption[]>([]);
-  // Trip totals from the first routing, so the cards do not shrink as the rider moves or reroutes.
-  const routeTotalsRef = useRef<Record<string, Pick<RouteOption, 'label' | 'durationMin' | 'distanceKm' | 'extraMin' | 'extraKm' | 'via'>>>({});
-  const routeCards = useMemo(() => routeOptions.map((o) => {
-    const t = routeTotalsRef.current[o.id];
-    return t && t.label === o.label ? { ...o, ...t } : o;
-  }), [routeOptions]);
   const [routeChoice, setRouteChoice] = useState<string>('fastest');
 
   // Feature C: Route Deviation Tracker State
@@ -614,9 +608,6 @@ export default function RidePage() {
         let pref: string | null = null;
         try { pref = localStorage.getItem(`pz-route-pref:${trips.id ?? session.trip_id}`); } catch { /* ignore */ }
         setRouteChoice((cur) => (options.some((o) => o.id === cur) ? cur : (pref && options.some((o) => o.id === pref) ? pref : 'fastest')));
-        if (!reroute) {
-          routeTotalsRef.current = Object.fromEntries(options.map((o) => [o.id, { label: o.label, durationMin: o.durationMin, distanceKm: o.distanceKm, extraMin: o.extraMin, extraKm: o.extraKm, via: o.via }]));
-        }
         setRouteOptions(options);
         return;
       }
@@ -1902,6 +1893,15 @@ export default function RidePage() {
   const [fuelState, setFuelState] = useState<FuelState | null>(null);
   const readyPrompted = useRef(false);
   const myAlong = user?.id ? ridersWithFreshness.find((r) => r.userId === user.id)?.routeStatus?.distanceAlongMeters ?? null : null;
+  // Time and distance left on each road: its length minus how far the rider has gone along the line.
+  const routeCards = useMemo(() => {
+    const doneKm = Math.max(0, (myAlong ?? 0) / 1000);
+    return routeOptions.map((o) => {
+      if (doneKm < 0.05 || o.distanceKm <= 0) return o;
+      const leftKm = Math.max(0, o.distanceKm - doneKm);
+      return { ...o, distanceKm: leftKm, durationMin: Math.round(o.durationMin * (leftKm / o.distanceKm)) };
+    });
+  }, [routeOptions, myAlong]);
   const routeLeftKm = totalRouteDist > 0 ? Math.max(0, (totalRouteDist - (myAlong ?? 0)) / 1000) : null;
   useEffect(() => {
     if (!sessionId || !user?.id) return;
@@ -2838,7 +2838,7 @@ export default function RidePage() {
           {routeOptions.length > 1 && !ended && (
             <div style={{ position: 'absolute', top: glance.level === 'ok' ? 108 : 108, left: 10, right: 10, zIndex: 999, pointerEvents: 'none' }}>
               <div style={{ pointerEvents: 'auto' }}>
-                <RouteOptionsBar compact options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
+                <RouteOptionsBar compact remaining options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
               </div>
             </div>
           )}
@@ -3752,7 +3752,7 @@ export default function RidePage() {
 
           {routeOptions.length > 1 && (
             <div style={{ marginBottom: 12 }}>
-              <RouteOptionsBar options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
+              <RouteOptionsBar remaining options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
             </div>
           )}
 

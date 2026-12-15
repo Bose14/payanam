@@ -10,10 +10,12 @@ interface Props {
   onRetry?: () => void;
   /** Tighter cards for use on top of a map. */
   compact?: boolean;
+  /** The figures are what is left of the ride, so say so. */
+  remaining?: boolean;
 }
 
 /** The choices under or over the map: time and distance first, the road names under them. */
-export default function RouteOptionsBar({ options, selectedId, onSelect, loading, failed, onRetry, compact }: Props) {
+export default function RouteOptionsBar({ options, selectedId, onSelect, loading, failed, onRetry, compact, remaining }: Props) {
   if (loading && options.length === 0) return <div style={S.note}>Finding the best roads…</div>;
   if (failed && options.length === 0) {
     return (
@@ -35,7 +37,7 @@ export default function RouteOptionsBar({ options, selectedId, onSelect, loading
             <span style={S.label}>{o.label}</span>
             <span style={S.time}>{formatMinutes(o.durationMin)}</span>
             <span style={S.sub}>
-              {formatKm(o.distanceKm)}
+              {formatKm(o.distanceKm)}{remaining && ' left'}
               {o.extraMin > 0 && <span style={S.extra}> · +{formatMinutes(o.extraMin)}</span>}
               {o.extraKm < -0.4 && <span style={S.saves}> · {formatKm(-o.extraKm)} less</span>}
             </span>
