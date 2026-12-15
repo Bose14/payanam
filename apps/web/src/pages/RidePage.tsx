@@ -475,6 +475,12 @@ export default function RidePage() {
   const lastRouteFetchRef = useRef(0);
   // Every road found for this ride (fastest, shortest, others) and which one the rider chose.
   const [routeOptions, setRouteOptions] = useState<RouteOption[]>([]);
+  // Trip totals from the first routing, so the cards do not shrink as the rider moves or reroutes.
+  const routeTotalsRef = useRef<Record<string, Pick<RouteOption, 'label' | 'durationMin' | 'distanceKm' | 'extraMin' | 'extraKm' | 'via'>>>({});
+  const routeCards = useMemo(() => routeOptions.map((o) => {
+    const t = routeTotalsRef.current[o.id];
+    return t && t.label === o.label ? { ...o, ...t } : o;
+  }), [routeOptions]);
   const [routeChoice, setRouteChoice] = useState<string>('fastest');
 
   // Feature C: Route Deviation Tracker State
@@ -567,19 +573,23 @@ export default function RidePage() {
   useEffect(() => {
     if (!session) return;
 
-    const buildRoute = async () => {
+    const buildRoute = async (reroute = false) => {
       const { trips } = session;
       const stopCoords: [number, number][] = (session.itinerary ?? [])
         .filter((s) => s.lat && s.lng)
         .map((s) => [s.lat as number, s.lng as number]);
 
+      // The whole trip is routed from its start, so the time and distance on the cards are fixed trip
+      // totals. Only after the rider leaves the road is a new road drawn from where they are.
       let startPoint: [number, number] | null = null;
-      if (myPosRef.current) {
+      if (reroute && myPosRef.current) {
         startPoint = [myPosRef.current.lat, myPosRef.current.lng];
       } else if (trips.from_lat && trips.from_lng) {
         startPoint = [trips.from_lat, trips.from_lng];
       } else if (trips.from_place) {
         startPoint = await geocodePlaceName(trips.from_place);
+      } else if (myPosRef.current) {
+        startPoint = [myPosRef.current.lat, myPosRef.current.lng];
       }
 
       let destination: [number, number] | null = null;
@@ -604,6 +614,9 @@ export default function RidePage() {
         let pref: string | null = null;
         try { pref = localStorage.getItem(`pz-route-pref:${trips.id ?? session.trip_id}`); } catch { /* ignore */ }
         setRouteChoice((cur) => (options.some((o) => o.id === cur) ? cur : (pref && options.some((o) => o.id === pref) ? pref : 'fastest')));
+        if (!reroute) {
+          routeTotalsRef.current = Object.fromEntries(options.map((o) => [o.id, { label: o.label, durationMin: o.durationMin, distanceKm: o.distanceKm, extraMin: o.extraMin, extraKm: o.extraKm, via: o.via }]));
+        }
         setRouteOptions(options);
         return;
       }
@@ -617,8 +630,8 @@ export default function RidePage() {
 
     // Fetched when the ride opens and when the plan changes. After that only when the rider leaves
     // the route (see the GPS watch), so there is no timer.
-    refreshRouteRef.current = () => { void buildRoute(); };
-    void buildRoute();
+    refreshRouteRef.current = () => { void buildRoute(true); };
+    void buildRoute(false);
     return () => { refreshRouteRef.current = null; };
   }, [session]);
 
@@ -2825,7 +2838,7 @@ export default function RidePage() {
           {routeOptions.length > 1 && !ended && (
             <div style={{ position: 'absolute', top: glance.level === 'ok' ? 108 : 108, left: 10, right: 10, zIndex: 999, pointerEvents: 'none' }}>
               <div style={{ pointerEvents: 'auto' }}>
-                <RouteOptionsBar compact options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} />
+                <RouteOptionsBar compact options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
               </div>
             </div>
           )}
@@ -3739,7 +3752,7 @@ export default function RidePage() {
 
           {routeOptions.length > 1 && (
             <div style={{ marginBottom: 12 }}>
-              <RouteOptionsBar options={routeOptions} selectedId={routeChoice} onSelect={chooseRoute} />
+              <RouteOptionsBar options={routeCards} selectedId={routeChoice} onSelect={chooseRoute} />
             </div>
           )}
 
