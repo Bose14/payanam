@@ -305,3 +305,54 @@ export async function resolveMapLink(input: string, doFetch: Fetcher = fetch): P
   const name = parsed.name || (await reverseName(lat, lng, doFetch)) || 'Dropped pin';
   return { name, lat, lng, source: parsed.source };
 }
+
+export interface RouteStop { name: string; lat: number; lng: number; approximate?: boolean }
+
+/** The stops in a Google Maps directions link, in order: `/maps/dir/A/B/C/@..` or `?api=1&origin=&destination=&waypoints=`. */
+export function parseDirectionsUrl(raw: string): Array<{ name: string; lat?: number; lng?: number }> | null {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  if (!isAllowedHost(host) || host.includes('apple')) return null;
+  const toStop = (v: string) => {
+    let t = v;
+    try { t = decodeURIComponent(v.replace(/\+/g, ' ')); } catch { t = v.replace(/\+/g, ' '); }
+    t = t.trim();
+    const pt = parsePair(t);
+    return pt ? { name: '', ...pt } : { name: t.slice(0, 120) };
+  };
+  const q = u.searchParams;
+  if (q.get('destination')) {
+    const list = [q.get('origin'), ...(q.get('waypoints') ?? '').split('|'), q.get('destination')]
+      .filter((x): x is string => !!x && !!x.trim());
+    return list.length >= 2 ? list.map(toStop) : null;
+  }
+  const m = u.pathname.match(/\/maps\/dir\/(.+)/);
+  if (!m) return null;
+  const segs = m[1].split('/').filter((x) => x && !x.startsWith('@') && !x.startsWith('data=') && !/^am=/.test(x));
+  return segs.length >= 2 ? segs.map(toStop) : null;
+}
+
+/** Reads a pasted Google Maps directions link (short links included) into an ordered list of stops. */
+export async function resolveRouteLink(input: string, doFetch: Fetcher = fetch): Promise<RouteStop[]> {
+  const raw = (input ?? '').match(/https?:\/\/[^\s<>"']+/i)?.[0];
+  if (!raw) throw new MapLinkError('Paste a Google Maps directions link.');
+  let list = parseDirectionsUrl(raw);
+  if (!list) {
+    const landed = await followRedirects(raw, doFetch);
+    list = parseDirectionsUrl(landed.url);
+  }
+  if (!list) throw new MapLinkError('That link has no route in it. In Google Maps, plan the route with its stops, tap Share, and paste that link.');
+  if (list.length > 12) throw new MapLinkError('That route has more than 12 stops. Import a shorter part of it.');
+  const out: RouteStop[] = [];
+  for (const st of list) {
+    if (st.lat !== undefined && st.lng !== undefined) {
+      out.push({ name: st.name || (await reverseName(st.lat, st.lng, doFetch)) || 'Dropped pin', lat: st.lat, lng: st.lng });
+      continue;
+    }
+    const g = st.name ? await geocodeName(st.name, doFetch) : null;
+    if (!g) throw new MapLinkError(`Could not place "${st.name || 'a stop'}" on the map. Use a link where every stop is a pin.`);
+    out.push({ name: st.name, lat: g.lat, lng: g.lng, ...(g.exact ? {} : { approximate: true }) });
+  }
+  return out;
+}

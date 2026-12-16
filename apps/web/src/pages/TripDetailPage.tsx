@@ -1,7 +1,7 @@
 import { useToast } from '../hooks/useToast';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { tripService, rideService } from '../services/api';
+import { tripService, rideService, placeService } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TripMap from '../components/TripMap';
 import { geocodeBest } from '../hooks/usePlaceSearch';
@@ -175,6 +175,10 @@ export default function TripDetailPage() {
   const [addingToDay, setAddingToDay] = useState<number | null>(null);
   const [addForm, setAddForm] = useState<AddStopForm>({ place: '', item_type: 'attraction', description: '' });
   const [addingStop, setAddingStop] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importLink, setImportLink] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState('');
   const [mapRevision, setMapRevision] = useState(0);
   const [pendingRequests, setPendingRequests] = useState<PendingMember[]>([]);
   const [approvedMembers, setApprovedMembers] = useState<PendingMember[]>([]);
@@ -429,6 +433,35 @@ export default function TripDetailPage() {
       const dayItems = filtered.filter(s => s.day_number === day).sort((a, b) => a.order_index - b.order_index);
       return filtered.map(s => s.day_number !== day ? s : { ...s, order_index: dayItems.indexOf(s) + 1 });
     });
+  };
+
+  /** Adds the stops of a pasted Google Maps directions link to the last day, in the order they have there. */
+  const importRoute = async () => {
+    const link = importLink.trim();
+    if (!link || !trip) return;
+    setImporting(true);
+    setImportError('');
+    try {
+      const found = await placeService.resolveRouteLink(link);
+      const day = trip.days;
+      userEditedRef.current = true;
+      setMapRevision(r => r + 1);
+      setStops(prev => {
+        const last = prev.filter(s => s.day_number === day).reduce((m, s) => Math.max(m, s.order_index), 0);
+        const added: Stop[] = found.map((f, i) => ({
+          place: f.name, item_type: 'attraction', description: f.approximate ? 'Position is approximate. Check it on the map.' : '',
+          estimated_km: 0, duration_hours: 1, tips: '', day_number: day, order_index: last + i + 1, lat: f.lat, lng: f.lng,
+        }));
+        return [...prev, ...added];
+      });
+      showToast(`Added ${found.length} stops to Day ${day}.`);
+      setImportLink('');
+      setImportOpen(false);
+    } catch (e) {
+      setImportError((e as Error).message);
+    } finally {
+      setImporting(false);
+    }
   };
 
   const addDay = () => {
@@ -1116,6 +1149,33 @@ export default function TripDetailPage() {
                 </div>
               );
             })}
+
+            {trip?.isOwner && (
+              <div style={{ marginBottom: 8 }}>
+                {importOpen ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <input
+                      value={importLink}
+                      onChange={(e) => setImportLink(e.target.value)}
+                      placeholder="Paste a Google Maps directions link"
+                      aria-label="Google Maps directions link"
+                      style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border, #d0d5dd)', fontSize: 14, background: 'transparent', color: 'inherit' }}
+                    />
+                    {importError && <span style={{ color: '#d93025', fontSize: 13 }}>{importError}</span>}
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" onClick={() => void importRoute()} disabled={importing || !importLink.trim()} style={{ ...styles.btnAddStopTrigger, flex: 1 }}>
+                        {importing ? 'Reading the route…' : 'Add its stops to Day ' + trip.days}
+                      </button>
+                      <button type="button" onClick={() => { setImportOpen(false); setImportError(''); }} style={{ ...styles.btnCancelAdd, flex: '0 0 auto', padding: '8px 14px' }}>Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setImportOpen(true)} style={{ ...styles.btnAddStopTrigger, width: '100%' }}>
+                    Import stops from a Google Maps route
+                  </button>
+                )}
+              </div>
+            )}
 
             {trip?.isOwner && (
               <div style={{ display: 'flex', gap: 8 }}>
