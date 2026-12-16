@@ -6,6 +6,7 @@ import Icon from './Icon';
 import RouteLines from './RouteLines';
 import RouteOptionsBar from './RouteOptionsBar';
 import { useRouteOptions } from '../hooks/useRouteOptions';
+import { buildGoogleMapsRouteUrls } from '../utils/googleMapsRoute';
 
 // Fix default marker icons
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,6 +34,7 @@ const TYPE_COLORS: Record<string, string> = {
 export default function TripMap({ stops, fromPlace, toPlace, tripId }: TripMapProps) {
   const validStops = useMemo(() => stops.filter((s) => s.lat && s.lng), [stops]);
   const points = useMemo(() => validStops.map((s) => ({ lat: s.lat as number, lng: s.lng as number })), [validStops]);
+  const mapsUrls = useMemo(() => buildGoogleMapsRouteUrls(points), [points]);
   const { options, selected, select, loading, failed, retry } = useRouteOptions(points.length >= 2 ? points : null, tripId ?? 'trip-map');
 
   if (validStops.length === 0) {
@@ -72,6 +74,16 @@ export default function TripMap({ stops, fromPlace, toPlace, tripId }: TripMapPr
       {points.length >= 2 && (
         <div style={{ padding: '10px 12px' }}>
           <RouteOptionsBar options={options} selectedId={selected?.id ?? 'fastest'} onSelect={select} loading={loading} failed={failed} onRetry={retry} />
+          {mapsUrls.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              {mapsUrls.map((u, i) => (
+                <a key={u} href={u} target="_blank" rel="noreferrer"
+                  style={{ padding: '8px 14px', borderRadius: 10, background: '#3b82f6', color: '#fff', fontSize: 13, fontWeight: 700, textDecoration: 'none' }}>
+                  {mapsUrls.length === 1 ? 'Open route in Google Maps' : `Google Maps: part ${i + 1} of ${mapsUrls.length}`}
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       )}
     <MapContainer center={center} zoom={7} style={{ height: 380, borderRadius: 12, zIndex: 0 }}>

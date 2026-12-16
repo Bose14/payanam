@@ -301,6 +301,17 @@ export const placeService = {
     return response.data.data;
   },
 
+  /** Reads a pasted Google Maps directions link (short links included) into its stops, in order. */
+  resolveRouteLink: async (url: string): Promise<Array<{ name: string; lat: number; lng: number; approximate?: boolean }>> => {
+    try {
+      const response = await api.post('/api/places/resolve-route-link', { url });
+      return response.data.data.stops;
+    } catch (err) {
+      const e = err as { response?: { data?: { message?: string } } };
+      throw new Error(e.response?.data?.message || 'Could not read that link. Check it and try again.');
+    }
+  },
+
   /** Reads a pasted Google Maps or Apple Maps link (short links included) into a named point. */
   resolveLink: async (url: string): Promise<ResolvedMapPlace> => {
     try {

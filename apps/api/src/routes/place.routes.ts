@@ -3,7 +3,7 @@ import { authMiddleware } from '../middleware/auth.middleware';
 import { rateLimit } from '../middleware/rate-limit.middleware';
 import { sendSuccess } from '../utils/response';
 import { ValidationError } from '../utils/errors';
-import { resolveMapLink, MapLinkError } from '../services/mapLink.service';
+import { resolveMapLink, resolveRouteLink, MapLinkError } from '../services/mapLink.service';
 import { suggestPlaces } from '../services/placeSearch.service';
 import { fetchBestRoute, type LatLng } from '../services/route.service';
 import { poisAlongRoute, KIND_LABEL } from '../services/routePlaces.service';
@@ -45,6 +45,19 @@ router.post('/resolve-link', limitLink, async (req: Request, res: Response, next
     if (typeof url !== 'string' || !url.trim() || url.length > 2000) throw new ValidationError('Paste a map link');
     const place = await resolveMapLink(url);
     sendSuccess(res, { place });
+  } catch (e) {
+    if (e instanceof MapLinkError) return next(new ValidationError(e.message));
+    next(e);
+  }
+});
+
+// POST /api/places/resolve-route-link { url } -> { stops: [{ name, lat, lng, approximate? }] }
+router.post('/resolve-route-link', limitLink, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const url = req.body?.url;
+    if (typeof url !== 'string' || !url.trim() || url.length > 2000) throw new ValidationError('Paste a directions link');
+    const stops = await resolveRouteLink(url);
+    sendSuccess(res, { stops });
   } catch (e) {
     if (e instanceof MapLinkError) return next(new ValidationError(e.message));
     next(e);
